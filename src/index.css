@@ -1,0 +1,70 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    overscroll-behavior: none;
+    background: linear-gradient(180deg, #faf4ee 0%, #efe7f5 100%);
+  }
+}
+
+.glass-panel {
+  background: rgba(255, 255, 255, 0.72);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 8px 32px rgba(96, 68, 128, 0.14);
+}
+
+.glass-dark {
+  background: rgba(29, 22, 46, 0.76);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 12px 36px rgba(14, 10, 28, 0.4);
+}
+
+.rarity-pill-R {
+  background: linear-gradient(135deg, #fff2e0 0%, #ffd5c8 100%);
+  color: #7c3a2d;
+}
+
+.rarity-pill-SR {
+  background: linear-gradient(135deg, #ffd1e6 0%, #c8b6ff 100%);
+  color: #5b216b;
+}
+
+.rarity-pill-SSR {
+  background: linear-gradient(135deg, #f8fafc 0%, #d8b4fe 50%, #93c5fd 100%);
+  color: #311b63;
+}
+
+.rarity-pill-UR {
+  background: linear-gradient(135deg, #60a5fa 0%, #f472b6 50%, #fde047 100%);
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Custom thin scrollbars inside modals */
+.nice-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.nice-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.nice-scroll::-webkit-scrollbar-thumb {
+  background: rgba(140, 110, 175, 0.28);
+  border-radius: 999px;
+}
