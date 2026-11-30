@@ -2,20 +2,22 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   Camera,
-  Check,
   Lock,
+  Palette,
   Repeat,
   Share2,
   Sparkles,
-  Star,
+  Trophy,
   X,
 } from 'lucide-react';
+import { ECONOMY_AND_COLLECTION } from '../data/balance';
 import {
+  COSMETIC_VARIANT_META,
+  COSMETIC_VARIANT_ORDER,
   getMaterialLabel,
   getToyById,
   SERIES_01_TOYS,
   SHOWCASE_THEMES,
-  STAR_UP_COSTS,
   type ShowcaseThemeId,
 } from '../data/series01';
 import { createStudioEnvMap } from '../engine/StudioScene';
@@ -42,23 +44,21 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
 }) => {
   const activeModal = useGameStore((s) => s.activeModal);
   const inventory = useGameStore((s) => s.inventory);
-  const equippedToyId = useGameStore((s) => s.equippedToyId);
   const showcaseTheme = useGameStore((s) => s.showcaseTheme);
   const unlockedThemes = useGameStore((s) => s.unlockedThemes);
-  const paintCoins = useGameStore((s) => s.paintCoins);
+  const claimedMilestones = useGameStore((s) => s.claimedMilestones);
 
   const setActiveModal = useGameStore((s) => s.setActiveModal);
-  const equipToy = useGameStore((s) => s.equipToy);
-  const starUpToy = useGameStore((s) => s.starUpToy);
-  const unlockTheme = useGameStore((s) => s.unlockTheme);
+  const upgradeCosmeticVariant = useGameStore((s) => s.upgradeCosmeticVariant);
+  const toggleToyTradable = useGameStore((s) => s.toggleToyTradable);
   const selectTheme = useGameStore((s) => s.selectTheme);
-  const claimShareBonus = useGameStore((s) => s.claimShareBonus);
+  const claimSocialShareTokens = useGameStore((s) => s.claimSocialShareTokens);
   const pushToast = useGameStore((s) => s.pushToast);
 
   const isVisitor = Boolean(visitorShowcase);
   const isOpen = activeModal === 'showcase' || isVisitor;
 
-  const [selectedToyId, setSelectedToyId] = useState<string>(equippedToyId);
+  const [selectedToyId, setSelectedToyId] = useState<string>('S01-01');
   const [posterUrl, setPosterUrl] = useState<string | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -73,10 +73,14 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
   const spareIds = visitorShowcase
     ? visitorShowcase.spareIds
     : Object.values(inventory)
-        .filter((e) => e.spares > 0)
+        .filter((e) => e.spares > 0 && e.tradable)
         .map((e) => e.toyId);
 
-  // Build 3-Shelf Lit 3D Acrylic Display Cabinet
+  const variantHash = Object.values(inventory)
+    .map((e) => `${e.toyId}:${e.variant}`)
+    .join(',');
+
+  // Live 3-Shelf Lit 3D Acrylic Display Cabinet
   useEffect(() => {
     if (!isOpen || !canvasHostRef.current) return;
     const container = canvasHostRef.current;
@@ -84,11 +88,11 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
-      preserveDrawingBuffer: true, // Enables live 3D Showcase Poster snapshots
+      preserveDrawingBuffer: true,
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
+    renderer.toneMappingExposure = 1.1;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.setSize(container.clientWidth, container.clientHeight, false);
     renderer.domElement.style.width = '100%';
@@ -109,7 +113,6 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
     camera.position.set(0, 1.9, 8.2);
     camera.lookAt(0, 1.75, 0);
 
-    // Lighting themed by LED selection
     scene.add(new THREE.HemisphereLight('#FFFFFF', activeTheme.accentLed, activeTheme.ambientIntensity));
     const key = new THREE.DirectionalLight(activeTheme.keyColor, 1.45);
     key.position.set(4, 7, 6);
@@ -118,7 +121,6 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
     rim.position.set(-4, 3, -5);
     scene.add(rim);
 
-    // Root cabinet group (rotates smoothly with drag-to-orbit)
     const cabinet = new THREE.Group();
     scene.add(cabinet);
 
@@ -144,7 +146,6 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
       opacity: 0.86,
     });
 
-    // Outer Acrylic Display Box Frame (Width 5.4, Height 4.1, Depth 1.7)
     const cabW = 5.4;
     const cabH = 4.05;
     const cabD = 1.65;
@@ -157,18 +158,16 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
     glassBox.position.set(0, cabH / 2, 0);
     cabinet.add(glassBox);
 
-    // Vertical neon corner LED pillars
     [-1, 1].forEach((sx) => {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(0.06, cabH - 0.12, 0.06), ledMat);
       strip.position.set(sx * (cabW / 2 - 0.06), cabH / 2, cabD / 2 - 0.06);
       cabinet.add(strip);
     });
 
-    // 3 Lit Shelves: Top (UR + SSR + SR = 5), Mid (R 1-5 = 5), Bottom (R 6-9 = 4)
     const shelfRows = [
-      { y: 2.75, toys: SERIES_01_TOYS.slice(9, 14) }, // S01-10..S01-14 (SR/SSR/UR top shelf!)
-      { y: 1.42, toys: SERIES_01_TOYS.slice(0, 5) }, // S01-01..S01-05
-      { y: 0.1, toys: SERIES_01_TOYS.slice(5, 9) }, // S01-06..S01-09
+      { y: 2.75, toys: SERIES_01_TOYS.slice(9, 14) },
+      { y: 1.42, toys: SERIES_01_TOYS.slice(0, 5) },
+      { y: 0.1, toys: SERIES_01_TOYS.slice(5, 9) },
     ];
 
     const toyMeshes: THREE.Object3D[] = [];
@@ -186,10 +185,12 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
       row.toys.forEach((toy, idx) => {
         const x = (idx - (n - 1) / 2) * 1.02;
         const isOwned = ownedIdSet.has(toy.id);
+        const variant = !isVisitor ? inventory[toy.id]?.variant ?? 'standard' : 'standard';
         const mesh = createToyMesh(toy, {
           silhouette: !isOwned,
           scale: 0.86,
           castShadow: false,
+          variant,
         });
         mesh.position.set(x, row.y, 0.05);
         cabinet.add(mesh);
@@ -197,29 +198,22 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
       });
     });
 
-    // Top Roof LED cornice
     const roof = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.08, 0.12, cabD + 0.08), shelfMat);
     roof.position.set(0, cabH + 0.04, 0);
     cabinet.add(roof);
 
     let raf = 0;
     const startMs = performance.now();
-
     const loop = (nowMs: number) => {
       raf = requestAnimationFrame(loop);
       const t = (nowMs - startMs) / 1000;
       updateMaterialUniforms(t);
-
-      if (!orbitRef.current.dragging) {
-        orbitRef.current.yaw += 0.0035;
-      }
+      if (!orbitRef.current.dragging) orbitRef.current.yaw += 0.0035;
       cabinet.rotation.y = orbitRef.current.yaw;
       cabinet.rotation.x = orbitRef.current.pitch;
-
       toyMeshes.forEach((m, i) => {
         m.rotation.y = Math.sin(t * 0.9 + i * 0.6) * 0.22;
       });
-
       renderer.render(scene, camera);
     };
     raf = requestAnimationFrame(loop);
@@ -244,23 +238,26 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOpen, activeThemeId, Object.keys(inventory).length, visitorShowcase?.host]);
+  }, [isOpen, activeThemeId, variantHash, visitorShowcase?.host]);
 
   if (!isOpen) return null;
 
   const selectedToy = getToyById(selectedToyId);
   const selectedEntry = inventory[selectedToyId];
   const isSelectedOwned = ownedIdSet.has(selectedToyId);
-  const nextCost = selectedEntry ? STAR_UP_COSTS[selectedEntry.level] : undefined;
+
+  const currVarIdx = selectedEntry ? COSMETIC_VARIANT_ORDER.indexOf(selectedEntry.variant) : 0;
+  const nextVariant =
+    selectedEntry && currVarIdx < COSMETIC_VARIANT_ORDER.length - 1
+      ? COSMETIC_VARIANT_ORDER[currVarIdx + 1]
+      : null;
+  const nextVarCost = nextVariant ? COSMETIC_VARIANT_META[nextVariant].upgradeCostFromPrev : 0;
 
   const handleClose = () => {
     soundSynth.playUiTap();
     setPosterUrl(null);
-    if (isVisitor) {
-      onClearVisitorShowcase?.();
-    } else {
-      setActiveModal('none');
-    }
+    if (isVisitor) onClearVisitorShowcase?.();
+    else setActiveModal('none');
   };
 
   const handleExportPoster = async () => {
@@ -274,8 +271,8 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
     );
     setPosterUrl(url);
     downloadDataUrl(url, `popdrop-showcase-${ownedIdSet.size}of14.png`);
-    if (claimShareBonus()) {
-      pushToast('📸 娃柜晒图已导出！首次分享奖励 +10 投放币', 'gold');
+    if (claimSocialShareTokens()) {
+      pushToast('📸 娃柜晒图已导出！分享奖励 +10 兑换币', 'gold');
     } else {
       pushToast('📸 3D 娃柜晒图/换娃海报已保存！', 'mint');
     }
@@ -294,12 +291,14 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
       text: '来看看我的 3D 亚克力娃柜，多余款可 1:1 互换！',
       url: link,
     });
-    if (claimShareBonus()) {
-      pushToast('🔗 换娃链接已复制！今日分享奖励 +10 投放币', 'gold');
+    if (claimSocialShareTokens()) {
+      pushToast('🔗 换娃链接已复制！分享奖励 +10 兑换币', 'gold');
     } else {
       pushToast('🔗 3D 娃柜晒图 & 换娃链接已复制！', 'mint');
     }
   };
+
+  const milestones = Object.values(ECONOMY_AND_COLLECTION.albumMilestones);
 
   return (
     <div
@@ -317,15 +316,15 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
             }`}
           >
             {isVisitor
-              ? `✨ ${visitorShowcase?.host} 的 3D 亚克力娃柜`
-              : `✨ 我的 3D 透明娃柜 (${ownedIdSet.size}/14)`}
+              ? `✨ ${visitorShowcase?.host} 的 3D 透明娃柜`
+              : `✨ Series 01 3D 透明娃柜 (${ownedIdSet.size}/14)`}
           </h2>
           <p
             className={`text-[11px] font-semibold ${
               activeThemeId === 'cream' ? 'text-[#7C6599]' : 'text-purple-200'
             }`}
           >
-            左右拖动 360° 观赏 · 涂装币：{paintCoins}
+            左右拖动 360° 观赏 · 重复款纯外观改娃升级 / 1:1 换娃
           </p>
         </div>
 
@@ -335,18 +334,18 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
               <button
                 type="button"
                 onClick={handleExportPoster}
-                className="flex items-center gap-1 rounded-full bg-gradient-to-r from-[#FF5D8F] to-[#FF9F68] px-3 py-1.5 text-xs font-black text-white shadow transition active:scale-95"
+                className="flex items-center gap-1 rounded-full bg-gradient-to-r from-[#FF5D8F] to-[#FF9F68] px-3 py-1.5 text-xs font-black text-white shadow active:scale-95"
               >
                 <Camera className="h-3.5 w-3.5" />
-                晒图海报
+                晒图
               </button>
               <button
                 type="button"
                 onClick={handleCopySwapLink}
-                className="glass-panel flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-extrabold text-[#2F243A] shadow transition active:scale-95"
+                className="glass-panel flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-extrabold text-[#2F243A] shadow active:scale-95"
               >
                 <Share2 className="h-3.5 w-3.5 text-[#7C3AED]" />
-                换娃链接
+                换娃
               </button>
             </>
           )}
@@ -361,49 +360,65 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
         </div>
       </div>
 
-      {/* LED Theme Switcher */}
+      {/* LED Themes & Album Milestone Chips */}
       {!isVisitor && (
-        <div className="mx-auto mt-2 flex w-full max-w-3xl items-center justify-center gap-2">
-          {(Object.keys(SHOWCASE_THEMES) as ShowcaseThemeId[]).map((tId) => {
-            const theme = SHOWCASE_THEMES[tId];
-            const unlocked = unlockedThemes.includes(tId);
-            const active = activeThemeId === tId;
-            return (
-              <button
-                key={tId}
-                type="button"
-                onClick={() => {
-                  soundSynth.playUiTap();
-                  if (unlocked) {
-                    selectTheme(tId);
-                  } else if (unlockTheme(tId)) {
-                    soundSynth.playStarUp();
-                    pushToast(`💡 已解锁「${theme.name}」娃柜 LED 灯光！`, 'gold');
-                  } else {
-                    pushToast(`需要 ${theme.cost} 涂装币解锁「${theme.name}」`, 'pink');
-                  }
-                }}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-extrabold transition active:scale-95 ${
-                  active
-                    ? 'bg-[#FF5D8F] text-white shadow'
-                    : 'glass-panel text-[#2F243A] hover:bg-white/90'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" />
-                {theme.name}
-                {!unlocked && (
-                  <span className="inline-flex items-center gap-0.5 text-[10px] opacity-80">
-                    <Lock className="h-2.5 w-2.5" />
-                    {theme.cost}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <div className="mx-auto mt-1.5 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            {(Object.keys(SHOWCASE_THEMES) as ShowcaseThemeId[]).map((tId) => {
+              const theme = SHOWCASE_THEMES[tId];
+              const unlocked = unlockedThemes.includes(tId);
+              const active = activeThemeId === tId;
+              return (
+                <button
+                  key={tId}
+                  type="button"
+                  onClick={() => {
+                    soundSynth.playUiTap();
+                    if (unlocked) selectTheme(tId);
+                    else pushToast(`💡 ${theme.unlockHint}`, 'info');
+                  }}
+                  className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold transition ${
+                    active
+                      ? 'bg-[#FF5D8F] text-white shadow'
+                      : 'glass-panel text-[#2F243A] opacity-90'
+                  }`}
+                >
+                  {unlocked ? <Sparkles className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                  {theme.name}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            {milestones.map((m) => {
+              const done = claimedMilestones.includes(m.id);
+              return (
+                <span
+                  key={m.id}
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    done
+                      ? 'bg-emerald-400 text-emerald-950'
+                      : 'bg-white/75 text-[#5B4573]'
+                  }`}
+                >
+                  <Trophy className="h-2.5 w-2.5" />
+                  {m.id === 'owned5'
+                    ? '5款'
+                    : m.id === 'allR9'
+                      ? '全R'
+                      : m.id === 'allSR3'
+                        ? '全SR'
+                        : '14/14'}
+                  +{m.tokens}币
+                </span>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {/* 3D Interactive Display Cabinet Stage */}
+      {/* 3D Interactive Cabinet Canvas */}
       <div
         ref={canvasHostRef}
         onPointerDown={(e) => {
@@ -425,9 +440,8 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
         className="relative mx-auto my-1 min-h-0 w-full max-w-3xl flex-1 cursor-grab touch-none active:cursor-grabbing"
       />
 
-      {/* Bottom Roster & Selected Toy Detail Card */}
-      <div className="glass-panel mx-auto w-full max-w-3xl space-y-2.5 rounded-3xl p-3 text-[#2F243A]">
-        {/* 14-slot horizontal scrollable strip */}
+      {/* Bottom Roster & Cosmetic Custom Paint Inspector */}
+      <div className="glass-panel mx-auto w-full max-w-3xl space-y-2 rounded-3xl p-3 text-[#2F243A]">
         <div className="nice-scroll flex gap-1.5 overflow-x-auto pb-1">
           {SERIES_01_TOYS.map((toy) => {
             const owned = ownedIdSet.has(toy.id);
@@ -461,9 +475,9 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
                 <span className="mt-0.5 max-w-[56px] truncate text-[10px] font-bold">
                   {owned ? toy.name.slice(0, 4) : '未收集'}
                 </span>
-                {entry && entry.level >= 3 && (
-                  <span className="absolute -right-0.5 -top-0.5 rounded-full bg-amber-400 px-1 text-[8px] font-black text-amber-950">
-                    ⚡
+                {entry && entry.variant !== 'standard' && (
+                  <span className="absolute -right-0.5 -top-0.5 rounded-full bg-gradient-to-r from-pink-400 to-violet-500 px-1 text-[8px] font-black text-white">
+                    {COSMETIC_VARIANT_META[entry.variant].badge.slice(0, 2)}
                   </span>
                 )}
               </button>
@@ -471,7 +485,7 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
           })}
         </div>
 
-        {/* Selected Toy Inspector */}
+        {/* Selected Toy Cosmetic Detail Card */}
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/75 p-2.5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -483,19 +497,20 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
                 {getMaterialLabel(selectedToy.materialTier)}
               </span>
               {selectedEntry && (
-                <span className="inline-flex items-center gap-0.5 text-amber-500">
-                  {Array.from({ length: selectedEntry.level }).map((_, i) => (
-                    <Star key={i} className="h-3 w-3 fill-amber-400" />
-                  ))}
+                <span
+                  className={`rounded-full bg-gradient-to-r ${
+                    COSMETIC_VARIANT_META[selectedEntry.variant].gradient
+                  } px-2 py-0.5 text-[10px] font-black text-[#2F243A]`}
+                >
+                  {COSMETIC_VARIANT_META[selectedEntry.variant].name}
+                  {selectedEntry.holoSerial ? ` ${selectedEntry.holoSerial}` : ''}
                 </span>
               )}
             </div>
             <div className="mt-0.5 text-[11px] text-[#5B4573]">
-              质量 {selectedToy.mass.toFixed(2)} · 弹力 {selectedToy.restitution.toFixed(2)} ·{' '}
-              <span className="font-bold text-[#7C3AED]">
-                Lv.3 被动「{selectedToy.passiveTitle}」
-              </span>
-              ：{selectedToy.passiveDesc}
+              {selectedEntry
+                ? `已拥有 ${selectedEntry.count} 只 · 可用重复款 ${selectedEntry.spares} 只（纯外观收藏，零数值）`
+                : '把推台上的重型实体盲盒推落即可收集入柜'}
             </div>
           </div>
 
@@ -514,56 +529,61 @@ export const ShowcaseModal: React.FC<ShowcaseModalProps> = ({
                   1:1 换娃
                 </button>
               )
-            ) : isSelectedOwned ? (
+            ) : isSelectedOwned && selectedEntry ? (
               <>
-                {nextCost && selectedEntry && (
+                {selectedEntry.spares > 0 && (
                   <button
                     type="button"
-                    disabled={selectedEntry.spares < nextCost}
                     onClick={() => {
-                      const res = starUpToy(selectedToy.id);
-                      if (res.success) {
+                      soundSynth.playUiTap();
+                      toggleToyTradable(selectedToy.id);
+                    }}
+                    className={`flex items-center gap-1 rounded-xl px-2.5 py-2 text-xs font-extrabold ${
+                      selectedEntry.tradable
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <Repeat className="h-3.5 w-3.5" />
+                    {selectedEntry.tradable ? '可换娃' : '已锁仓'}
+                  </button>
+                )}
+
+                {nextVariant ? (
+                  <button
+                    type="button"
+                    disabled={selectedEntry.spares < nextVarCost}
+                    onClick={() => {
+                      const res = upgradeCosmeticVariant(selectedToy.id);
+                      if (res.success && res.variant) {
                         soundSynth.playStarUp();
                         pushToast(
-                          res.unlockedPassive
-                            ? `⚡ ${selectedToy.name} 升至 Lv.3！解锁物理被动！`
-                            : `⭐ ${selectedToy.name} 升星至 Lv.${res.newLevel}！`,
+                          `✨ 改娃成功！「${selectedToy.name}」焕新为【${COSMETIC_VARIANT_META[res.variant].name}${res.serial ? ' ' + res.serial : ''}】！`,
                           'gold',
                         );
                       }
                     }}
-                    className="rounded-xl bg-amber-300 px-3 py-2 text-xs font-black text-amber-950 transition hover:bg-amber-400 disabled:opacity-45"
+                    className="flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#FF5D8F] to-[#9D4EDD] px-3 py-2 text-xs font-black text-white shadow disabled:opacity-40"
                   >
-                    升星 ({selectedEntry.spares}/{nextCost})
+                    <Palette className="h-3.5 w-3.5" />
+                    改娃→{COSMETIC_VARIANT_META[nextVariant].badge} ({selectedEntry.spares}/{nextVarCost})
                   </button>
+                ) : (
+                  <span className="rounded-xl bg-amber-100 px-3 py-2 text-xs font-black text-amber-800">
+                    👑 顶级全息编号款
+                  </span>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    equipToy(selectedToy.id);
-                    soundSynth.playCoinCollect();
-                    pushToast(`🚀 已装备出战：${selectedToy.name}`, 'mint');
-                  }}
-                  className={`flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-black transition active:scale-95 ${
-                    equippedToyId === selectedToy.id
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-[#2F243A] text-white'
-                  }`}
-                >
-                  {equippedToyId === selectedToy.id && <Check className="h-3.5 w-3.5" />}
-                  {equippedToyId === selectedToy.id ? '出战中' : '设为出战'}
-                </button>
               </>
             ) : (
               <span className="rounded-xl bg-[#EFE7F5] px-3 py-2 text-xs font-bold text-[#8A7B9E]">
-                待推盒解锁
+                待解锁
               </span>
             )}
           </div>
         </div>
       </div>
 
-      {/* Generated Poster Quick Preview Modal */}
+      {/* Poster Preview */}
       {posterUrl && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"

@@ -1,30 +1,40 @@
 import * as THREE from 'three';
-import { getToyById } from '../data/series01';
+import {
+  CHIP_COLORS,
+  CHIP_TIERS,
+  DECK_BALANCE,
+  MACHINES_CONFIG,
+  type ChipTier,
+  type MachineId,
+} from '../data/balance';
+import {
+  FTUE_DROP_OVERRIDES,
+  FTUE_INITIAL_BOARD,
+} from '../data/ftueScript';
+import { getShopkeeperById } from '../data/aiShopkeepers';
 import { soundSynth } from '../audio/SoundSynth';
 import { platformAdapter } from '../social/PlatformAdapter';
 import { useGameStore } from '../store/useGameStore';
 import { StudioScene } from './StudioScene';
 import { updateMaterialUniforms } from './MaterialLibrary';
+import { MachineBuilder, type MachineVisualRefs } from './MachineBuilder';
 import {
-  createBlindBoxMesh,
-  createEnergyCoinMesh,
-  createRaidBombMesh,
-  createToyMesh,
+  createFeverBeanMesh,
+  createGoldBrickMesh,
+  createHeavyBlindBoxMesh,
+  createShieldTokenMesh,
+  createVinylChipMesh,
+  createVisitEventBlockMesh,
 } from './ToyMeshFactory';
 import {
-  PUSHER_DEPTH,
-  PUSHER_HEIGHT,
-  PUSHER_WIDTH,
   PhysicsWorld,
-  TABLE_DEPTH,
-  TABLE_SLOPE_RAD,
   TABLE_WIDTH,
   type DynamicEntity,
 } from './PhysicsWorld';
 
 interface VisualNode {
   mesh: THREE.Object3D;
-  springTimer: number; // > 0 plays juicy spring pop scale animation
+  springTimer: number;
   targetScale: number;
 }
 
@@ -43,22 +53,19 @@ interface ConfettiParticle {
   maxAge: number;
 }
 
-const DROP_Y = 3.2;
-const DROP_Z = -0.35;
+const DROP_Y = 3.25;
 const DROP_X_LIMIT = 2.38;
 
 export class PusherGameController {
   private studio: StudioScene;
   private physics: PhysicsWorld;
+  private machineVisuals: MachineVisualRefs | null = null;
+  private currentMachineId: MachineId = 'M01';
 
   private visuals = new Map<number, VisualNode>();
-  private pusherMesh!: THREE.Group;
-  private leftRailMesh!: THREE.Mesh;
-  private rightRailMesh!: THREE.Mesh;
   private aimGroup!: THREE.Group;
-  private aimBeamMesh!: THREE.Mesh;
-  private aimPreviewToy: THREE.Object3D | null = null;
-  private aimPreviewToyId = '';
+  private aimPreviewChip: THREE.Object3D | null = null;
+  private aimPreviewKey = '';
   private aimX = 0;
   private isPointerDown = false;
   private lastDropTime = 0;
@@ -74,52 +81,63 @@ export class PusherGameController {
   private hitStopTimer = 0;
   private replenishTimer = 0;
   private comboResetTimer = 0;
+  private feverRainTimer = 0;
+  private feverRainWavesLeft = 0;
+  private wasFeverActive = false;
   private disposed = false;
+  private ready = false;
 
   private raycaster = new THREE.Raycaster();
   private aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -DROP_Y);
   private rayPoint = new THREE.Vector3();
 
   private unsubscribeStore: (() => void) | null = null;
-  private ready = false;
-  private pendingRaidHost: string | null = null;
+  private unbindEvents: () => void = () => {};
 
   constructor(container: HTMLElement) {
     this.studio = new StudioScene(container);
     this.physics = new PhysicsWorld();
   }
 
+  private getDropZ(): number {
+    if (this.currentMachineId === 'M02') return -1.85; // Drop onto upper dessert deck
+    if (this.currentMachineId === 'M03') return -2.1; // Drop onto tilted neon Plinko pegboard
+    return -0.25; // M01 & M04 active merge zone
+  }
+
   public async start(): Promise<void> {
-    await this.physics.init();
+    const initial = useGameStore.getState();
+    this.currentMachineId = initial.activeMachineId;
+
+    await this.physics.init(this.currentMachineId);
     if (this.disposed || !this.physics.isReady()) return;
 
-    this.buildCabinetVisuals();
+    this.rebuildMachineVisuals();
     this.buildAimRig();
-    this.populateFtueBoard();
+
+    if (initial.totalDrops === 0 && initial.activeMachineId === 'M01') {
+      this.populateFtueBoard();
+    } else {
+      this.populateStandardBoard();
+    }
+
     this.bindInputEvents();
     this.ready = true;
 
-    if (this.pendingRaidHost) {
-      const host = this.pendingRaidHost;
-      this.pendingRaidHost = null;
-      setTimeout(() => {
-        if (!this.disposed) this.triggerRaidBomb(host);
-      }, 450);
-    }
-
-    // Sync store settings to physics & audio
-    const initial = useGameStore.getState();
-    this.physics.setTuning(initial.physicsTuning);
+    this.physics.setOverride(initial.physicsOverride);
     this.physics.setDdaActive(initial.ddaActive);
     soundSynth.setMuted(initial.soundMuted);
-    this.refreshAimPreview(initial.equippedToyId);
+    this.refreshAimPreview(initial.currentChip.colorIndex, initial.currentChip.tier);
 
     this.unsubscribeStore = useGameStore.subscribe((state, prev) => {
-      if (state.equippedToyId !== prev.equippedToyId) {
-        this.refreshAimPreview(state.equippedToyId);
+      if (
+        state.currentChip.colorIndex !== prev.currentChip.colorIndex ||
+        state.currentChip.tier !== prev.currentChip.tier
+      ) {
+        this.refreshAimPreview(state.currentChip.colorIndex, state.currentChip.tier);
       }
-      if (state.physicsTuning !== prev.physicsTuning) {
-        this.physics.setTuning(state.physicsTuning);
+      if (state.physicsOverride !== prev.physicsOverride) {
+        this.physics.setOverride(state.physicsOverride);
       }
       if (state.ddaActive !== prev.ddaActive) {
         this.physics.setDdaActive(state.ddaActive);
@@ -127,339 +145,211 @@ export class PusherGameController {
       if (state.soundMuted !== prev.soundMuted) {
         soundSynth.setMuted(state.soundMuted);
       }
+      // Switch 3D machine physics & visuals
+      if (state.activeMachineId !== prev.activeMachineId) {
+        this.switchActiveMachine(state.activeMachineId);
+      } else if (
+        state.machines[state.activeMachineId] !== prev.machines[prev.activeMachineId] ||
+        state.astroHoloSkinUnlocked !== prev.astroHoloSkinUnlocked
+      ) {
+        this.rebuildMachineVisuals();
+      }
+
+      if (state.upgradeFxSignal && state.upgradeFxSignal !== prev.upgradeFxSignal) {
+        this.playUpgradeCelebrationFX(state.upgradeFxSignal.part);
+      }
     });
 
     this.lastFrameMs = performance.now();
     this.loop(this.lastFrameMs);
   }
 
-  private buildCabinetVisuals(): void {
-    const scene = this.studio.scene;
+  private switchActiveMachine(machineId: MachineId): void {
+    this.currentMachineId = machineId;
+    this.clearAllVisualEntities();
+    this.physics.rebuildForMachine(machineId);
+    this.rebuildMachineVisuals();
+    this.aimGroup.position.z = this.getDropZ();
+    this.populateStandardBoard();
+    const cfg = MACHINES_CONFIG[machineId];
+    useGameStore.getState().pushToast(`🎰 已切换至【${cfg.name}】(${cfg.eraScale}x 产金)`, 'gold');
+  }
 
-    // 1. Glossy Pastel Acrylic Pusher Deck
-    const deckGroup = new THREE.Group();
-    deckGroup.rotation.x = TABLE_SLOPE_RAD;
+  private rebuildMachineVisuals(): void {
+    const state = useGameStore.getState();
+    const mId = state.activeMachineId;
+    const cfg = MACHINES_CONFIG[mId];
+    const prog = state.machines[mId];
 
-    const deckMat = new THREE.MeshStandardMaterial({
-      color: '#F5E3F0',
-      roughness: 0.22,
-      metalness: 0.04,
-      envMapIntensity: 0.95,
-    });
-    const deckMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(TABLE_WIDTH, 0.5, TABLE_DEPTH),
-      deckMat,
+    if (this.machineVisuals) {
+      this.studio.scene.remove(this.machineVisuals.root);
+    }
+    this.studio.setBackdropColors(cfg.palette.backdropTop, cfg.palette.backdropBottom);
+    this.machineVisuals = MachineBuilder.build(
+      mId,
+      prog.parts,
+      prog.graffiti,
+      state.astroHoloSkinUnlocked,
     );
-    deckMesh.position.set(0, -0.25, 0);
-    deckMesh.receiveShadow = true;
-    deckGroup.add(deckMesh);
+    this.studio.scene.add(this.machineVisuals.root);
+  }
 
-    // Subtle candy stripe inlay along deck center
-    const inlayMat = new THREE.MeshStandardMaterial({
-      color: '#EBD3EC',
-      roughness: 0.3,
-      metalness: 0.02,
-    });
-    const inlay = new THREE.Mesh(new THREE.PlaneGeometry(TABLE_WIDTH - 0.6, TABLE_DEPTH - 0.8), inlayMat);
-    inlay.rotation.x = -Math.PI / 2;
-    inlay.position.set(0, 0.004, 0);
-    inlay.receiveShadow = true;
-    deckGroup.add(inlay);
-
-    // Glowing front cliff drop-off LED strip
-    const frontLed = new THREE.Mesh(
-      new THREE.BoxGeometry(TABLE_WIDTH + 0.08, 0.12, 0.12),
-      new THREE.MeshStandardMaterial({
-        color: '#FF6B9D',
-        emissive: '#FF5D8F',
-        emissiveIntensity: 0.65,
-        roughness: 0.2,
-      }),
-    );
-    frontLed.position.set(0, -0.04, TABLE_DEPTH / 2 + 0.03);
-    deckGroup.add(frontLed);
-
-    // Low side gutter lips (visual)
-    const lipMat = new THREE.MeshStandardMaterial({
-      color: '#E9D8FD',
-      roughness: 0.22,
-      transparent: true,
-      opacity: 0.72,
-    });
-    [-1, 1].forEach((side) => {
-      const lip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.16, TABLE_DEPTH - 0.4), lipMat);
-      lip.position.set(side * (TABLE_WIDTH / 2 + 0.04), 0.07, -0.15);
-      deckGroup.add(lip);
-    });
-
-    scene.add(deckGroup);
-
-    // 2. Acrylic Machine Backdrop Frame & Upper Drop Rail
-    const backWallMat = new THREE.MeshStandardMaterial({
-      color: '#FFFFFF',
-      roughness: 0.18,
-      metalness: 0.05,
-      transparent: true,
-      opacity: 0.62,
-    });
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 0.6, 4.6, 0.28), backWallMat);
-    backWall.position.set(0, 2.0, -TABLE_DEPTH / 2 - 0.18);
-    backWall.receiveShadow = true;
-    scene.add(backWall);
-
-    // Pastel top arch marquee
-    const archMat = new THREE.MeshStandardMaterial({
-      color: '#FFB4A2',
-      emissive: '#FF8FAB',
-      emissiveIntensity: 0.22,
-      roughness: 0.28,
-      metalness: 0.15,
-    });
-    const topBar = new THREE.Mesh(new THREE.BoxGeometry(TABLE_WIDTH + 0.7, 0.34, 0.42), archMat);
-    topBar.position.set(0, 4.35, -TABLE_DEPTH / 2 - 0.15);
-    scene.add(topBar);
-
-    // Glowing horizontal aim rail at DROP_Y
-    const railBar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.055, 0.055, TABLE_WIDTH - 0.5, 16),
-      new THREE.MeshStandardMaterial({
-        color: '#FFFFFF',
-        emissive: '#C084FC',
-        emissiveIntensity: 0.4,
-        roughness: 0.18,
-        metalness: 0.5,
-      }),
-    );
-    railBar.rotation.z = Math.PI / 2;
-    railBar.position.set(0, DROP_Y + 0.78, DROP_Z);
-    scene.add(railBar);
-
-    // Side acrylic pillars
-    const pillarMat = new THREE.MeshStandardMaterial({
-      color: '#F6E8FA',
-      roughness: 0.2,
-      transparent: true,
-      opacity: 0.55,
-    });
-    [-1, 1].forEach((side) => {
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.16, 4.6, 16), pillarMat);
-      pillar.position.set(side * (TABLE_WIDTH / 2 + 0.22), 2.0, -TABLE_DEPTH / 2 - 0.1);
-      scene.add(pillar);
-    });
-
-    // Front Collector Tray aesthetic chute below cliff
-    const chute = new THREE.Mesh(
-      new THREE.BoxGeometry(TABLE_WIDTH + 0.4, 0.4, 1.8),
-      new THREE.MeshStandardMaterial({
-        color: '#EDE0F7',
-        roughness: 0.35,
-      }),
-    );
-    chute.position.set(0, -1.65, TABLE_DEPTH / 2 + 0.75);
-    chute.rotation.x = 0.25;
-    scene.add(chute);
-
-    // 3. Reciprocating Pusher Bar visual
-    this.pusherMesh = new THREE.Group();
-    this.pusherMesh.rotation.x = TABLE_SLOPE_RAD;
-
-    const pusherBodyMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(PUSHER_WIDTH, PUSHER_HEIGHT, PUSHER_DEPTH),
-      new THREE.MeshStandardMaterial({
-        color: '#FFE3EC',
-        roughness: 0.22,
-        metalness: 0.08,
-        envMapIntensity: 1.0,
-      }),
-    );
-    pusherBodyMesh.castShadow = true;
-    pusherBodyMesh.receiveShadow = true;
-    this.pusherMesh.add(pusherBodyMesh);
-
-    const pusherLedStrip = new THREE.Mesh(
-      new THREE.BoxGeometry(PUSHER_WIDTH - 0.16, 0.14, 0.08),
-      new THREE.MeshStandardMaterial({
-        color: '#FFFFFF',
-        emissive: '#FF8FAB',
-        emissiveIntensity: 0.75,
-        roughness: 0.15,
-      }),
-    );
-    pusherLedStrip.position.set(0, 0.08, PUSHER_DEPTH / 2 + 0.02);
-    this.pusherMesh.add(pusherLedStrip);
-    scene.add(this.pusherMesh);
-
-    // 4. Power-Up Glowing Acrylic Side Rails (防滑漏挡板)
-    const guardMat = new THREE.MeshStandardMaterial({
-      color: '#72EFDD',
-      emissive: '#2EC4B6',
-      emissiveIntensity: 0.55,
-      roughness: 0.12,
-      transparent: true,
-      opacity: 0.52,
-    });
-    const guardGeo = new THREE.BoxGeometry(0.14, 1.38, TABLE_DEPTH);
-    this.leftRailMesh = new THREE.Mesh(guardGeo, guardMat);
-    this.leftRailMesh.rotation.x = TABLE_SLOPE_RAD;
-    this.leftRailMesh.position.set(-(TABLE_WIDTH / 2 + 0.06), -1.2, 0);
-    this.rightRailMesh = new THREE.Mesh(guardGeo, guardMat);
-    this.rightRailMesh.rotation.x = TABLE_SLOPE_RAD;
-    this.rightRailMesh.position.set(TABLE_WIDTH / 2 + 0.06, -1.2, 0);
-    scene.add(this.leftRailMesh, this.rightRailMesh);
+  private playUpgradeCelebrationFX(part: keyof MachineVisualRefs['partGroups']): void {
+    this.spawnConfettiBurst({ x: 0, y: 2.2, z: -0.5 }, 28);
+    this.studio.addTrauma(0.28);
+    soundSynth.playStarUp();
+    if (this.machineVisuals) {
+      const grp = this.machineVisuals.partGroups[part];
+      if (grp) {
+        grp.scale.setScalar(1.12);
+        setTimeout(() => {
+          if (!this.disposed) grp.scale.setScalar(1.0);
+        }, 220);
+      }
+    }
   }
 
   private buildAimRig(): void {
     this.aimGroup = new THREE.Group();
-    this.aimGroup.position.set(0, DROP_Y, DROP_Z);
+    this.aimGroup.position.set(0, DROP_Y, this.getDropZ());
 
-    // Soft volumetric aim beam pointing straight down to the deck
-    const beamGeo = new THREE.CylinderGeometry(0.06, 0.28, 3.0, 16, 1, true);
+    const beamGeo = new THREE.CylinderGeometry(0.06, 0.26, 3.0, 16, 1, true);
     const beamMat = new THREE.MeshBasicMaterial({
       color: '#FF8FAB',
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.24,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    this.aimBeamMesh = new THREE.Mesh(beamGeo, beamMat);
-    this.aimBeamMesh.position.y = -1.55;
-    this.aimGroup.add(this.aimBeamMesh);
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.y = -1.55;
+    this.aimGroup.add(beam);
 
-    // Target landing ring
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.32, 0.42, 24),
       new THREE.MeshBasicMaterial({
         color: '#FF5D8F',
         transparent: true,
-        opacity: 0.55,
+        opacity: 0.58,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
     );
-    ring.rotation.x = -Math.PI / 2 + TABLE_SLOPE_RAD;
-    ring.position.y = -DROP_Y + PhysicsWorld.deckYAtZ(DROP_Z) + 0.06;
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = -DROP_Y + this.physics.deckYAtZ(this.getDropZ()) + 0.08;
     this.aimGroup.add(ring);
 
     this.studio.scene.add(this.aimGroup);
   }
 
-  private refreshAimPreview(toyId: string): void {
-    if (this.aimPreviewToyId === toyId && this.aimPreviewToy) return;
-    if (this.aimPreviewToy) {
-      this.aimGroup.remove(this.aimPreviewToy);
+  private refreshAimPreview(colorIndex: number, tier: 1 | 2): void {
+    const key = `${colorIndex}-${tier}`;
+    if (this.aimPreviewKey === key && this.aimPreviewChip) return;
+    if (this.aimPreviewChip) {
+      this.aimGroup.remove(this.aimPreviewChip);
     }
-    const toy = getToyById(toyId);
-    this.aimPreviewToy = createToyMesh(toy, { scale: 0.92, castShadow: false });
-    this.aimPreviewToy.position.y = -0.1;
-    this.aimGroup.add(this.aimPreviewToy);
-    this.aimPreviewToyId = toyId;
+    this.aimPreviewChip = createVinylChipMesh(colorIndex, tier);
+    this.aimPreviewChip.position.y = 0;
+    this.aimGroup.add(this.aimPreviewChip);
+    this.aimPreviewKey = key;
   }
 
   /**
-   * FTUE Pre-Loaded Starting Board (Section 2.3):
-   * - 10 blind boxes (with 3 teetering right on the front cliff edge)
-   * - 2 identical S01-01 toys positioned near center-front
-   * Ensures the player's first 3 drops reliably trigger a merge shockwave & 3-5 box avalanche!
+   * V2.0 FTUE Pre-Loaded Board (Doc Section 6.2 & Appendix B):
+   * - 1 Heavy Blind Box teetering near front edge
+   * - Pink Lv.1 & Mint Lv.1 right behind it for guaranteed Drop 1 & Drop 2 merge shockwaves
+   * - 14 pastel Lv.1 chips + 1 Gold Brick
    */
   public populateFtueBoard(): void {
-    this.clearAllEntities();
+    this.clearAllVisualEntities();
+    this.physics.clearDynamicEntities();
 
-    // 3 boxes teetering right near the front cliff edge (stable until nudged by push/shockwave!)
-    const cliffBoxes = [
-      { x: -1.15, z: 3.36 },
-      { x: 0.02, z: 3.42 },
-      { x: 1.18, z: 3.35 },
-    ];
-    for (const b of cliffBoxes) {
-      this.createBoxEntity(b.x, PhysicsWorld.deckYAtZ(b.z) + 0.46, b.z, false);
+    const hb = FTUE_INITIAL_BOARD.heavyBox;
+    this.spawnHeavyBoxVisual(hb.x, this.physics.deckYAtZ(hb.z) + 0.6, hb.z);
+
+    for (const c of FTUE_INITIAL_BOARD.chips) {
+      this.spawnChipVisual(c.colorIndex, c.tier, c.x, this.physics.deckYAtZ(c.z) + 0.16, c.z);
     }
 
-    // 4 mid-front row boxes ready to avalanche when shockwave hits
-    const midBoxes = [
-      { x: -1.75, z: 2.35 },
-      { x: -0.58, z: 2.32 },
-      { x: 0.62, z: 2.34 },
-      { x: 1.75, z: 2.36 },
-    ];
-    for (const b of midBoxes) {
-      this.createBoxEntity(b.x, PhysicsWorld.deckYAtZ(b.z) + 0.46, b.z, false);
+    for (const gb of FTUE_INITIAL_BOARD.goldBricks) {
+      this.spawnSpecialVisual('gold_brick', gb.x, this.physics.deckYAtZ(gb.z) + 0.22, gb.z);
     }
-
-    // 3 center-mid boxes (including 1 gleaming Golden Super Box at center)
-    const backBoxes = [
-      { x: -1.35, z: 1.28, gold: false },
-      { x: 0.05, z: 1.34, gold: true },
-      { x: 1.4, z: 1.26, gold: false },
-    ];
-    for (const b of backBoxes) {
-      this.createBoxEntity(b.x, PhysicsWorld.deckYAtZ(b.z) + 0.46, b.z, b.gold);
-    }
-
-    // 2 identical S01-01 toys right along the center drop zone for guaranteed FTUE merge shockwave!
-    const mascot = getToyById('S01-01');
-    this.createToyEntity(mascot.id, -0.36, PhysicsWorld.deckYAtZ(-0.22) + 0.05, -0.22, 0, false);
-    this.createToyEntity(mascot.id, 0.36, PhysicsWorld.deckYAtZ(0.18) + 0.05, 0.18, 0, false);
-
-    // 4 Energy Coins scattered near front-mid for immediate token refunds
-    [
-      { x: -0.78, z: 2.96 },
-      { x: 0.82, z: 2.94 },
-      { x: -1.85, z: 1.75 },
-      { x: 1.85, z: 1.75 },
-    ].forEach((c) => {
-      this.createCoinEntity(c.x, PhysicsWorld.deckYAtZ(c.z) + 0.08, c.z);
-    });
   }
 
-  private clearAllEntities(): void {
+  /** Standard balanced board for M01–M04 after FTUE or machine switch */
+  public populateStandardBoard(): void {
+    this.clearAllVisualEntities();
+    this.physics.clearDynamicEntities();
+
+    // 1 Heavy Boss Blind Box in the rear-mid zone (strictly controlled pacing)
+    this.spawnHeavyBoxVisual((Math.random() - 0.5) * 1.4, this.physics.deckYAtZ(0.8) + 0.65, 0.8);
+
+    // 18 pastel Lv.1 chips spread cleanly across the deck
+    for (let i = 0; i < 18; i++) {
+      const col = i % 6;
+      const row = Math.floor(i / 6);
+      const x = -2.1 + col * 0.84 + (Math.random() - 0.5) * 0.18;
+      const z = 0.6 + row * 1.1 + (Math.random() - 0.5) * 0.2;
+      const colorIdx = (i + row) % 4;
+      this.spawnChipVisual(colorIdx, 1, x, this.physics.deckYAtZ(z) + 0.18, z);
+    }
+
+    // 1 Gold Brick on deck
+    this.spawnSpecialVisual('gold_brick', 1.25, this.physics.deckYAtZ(2.2) + 0.22, 2.2);
+  }
+
+  private clearAllVisualEntities(): void {
     for (const v of this.visuals.values()) {
       this.studio.scene.remove(v.mesh);
     }
     this.visuals.clear();
-    this.physics.clearDynamicEntities();
   }
 
-  private createToyEntity(
-    toyId: string,
+  private spawnChipVisual(
+    colorIndex: number,
+    tier: ChipTier,
     x: number,
     y: number,
     z: number,
-    mergeTier: number,
-    passiveActive: boolean,
     springPop = false,
   ): DynamicEntity {
-    const toy = getToyById(toyId);
-    const entity = this.physics.spawnToy(toy, { x, y, z }, mergeTier, passiveActive);
-    const tierScale = mergeTier === 0 ? 1.0 : mergeTier === 1 ? 1.2 : 1.38;
-    const mesh = createToyMesh(toy, { scale: tierScale });
+    const entity = this.physics.spawnChip(colorIndex, tier, { x, y, z });
+    const mesh = createVinylChipMesh(colorIndex, tier);
     mesh.position.set(x, y, z);
-    if (springPop) {
-      mesh.scale.setScalar(tierScale * 0.25);
-    }
+    if (springPop) mesh.scale.setScalar(0.25);
     this.studio.scene.add(mesh);
-    this.visuals.set(entity.id, {
-      mesh,
-      springTimer: springPop ? 0.34 : 0,
-      targetScale: tierScale,
-    });
+    this.visuals.set(entity.id, { mesh, springTimer: springPop ? 0.3 : 0, targetScale: 1 });
     return entity;
   }
 
-  private createBoxEntity(x: number, y: number, z: number, isGolden: boolean): DynamicEntity {
-    const entity = this.physics.spawnBlindBox({ x, y, z }, isGolden);
-    const mesh = createBlindBoxMesh(isGolden ? 'golden' : 'normal');
+  private spawnHeavyBoxVisual(x: number, y: number, z: number): DynamicEntity {
+    const entity = this.physics.spawnHeavyBlindBox({ x, y, z });
+    const mesh = createHeavyBlindBoxMesh();
     mesh.position.set(x, y, z);
     this.studio.scene.add(mesh);
-    this.visuals.set(entity.id, { mesh, springTimer: 0.24, targetScale: 1 });
+    this.visuals.set(entity.id, { mesh, springTimer: 0.25, targetScale: 1 });
     return entity;
   }
 
-  private createCoinEntity(x: number, y: number, z: number): DynamicEntity {
-    const entity = this.physics.spawnCoin({ x, y, z });
-    const mesh = createEnergyCoinMesh();
+  private spawnSpecialVisual(
+    kind: 'event_block' | 'shield_token' | 'gold_brick' | 'fever_bean',
+    x: number,
+    y: number,
+    z: number,
+    forcedEvent?: 'graffiti' | 'sweep',
+  ): DynamicEntity {
+    const entity = this.physics.spawnSpecialBlock(kind, { x, y, z }, forcedEvent);
+    const mesh =
+      kind === 'event_block'
+        ? createVisitEventBlockMesh()
+        : kind === 'shield_token'
+          ? createShieldTokenMesh()
+          : kind === 'gold_brick'
+            ? createGoldBrickMesh()
+            : createFeverBeanMesh();
     mesh.position.set(x, y, z);
     this.studio.scene.add(mesh);
-    this.visuals.set(entity.id, { mesh, springTimer: 0, targetScale: 1 });
+    this.visuals.set(entity.id, { mesh, springTimer: 0.22, targetScale: 1 });
     return entity;
   }
 
@@ -488,17 +378,26 @@ export class PusherGameController {
       this.aimGroup.position.x = this.aimX;
     };
 
+    const isBlockedByUI = () => {
+      const s = useGameStore.getState();
+      return (
+        s.activeModal !== 'none' ||
+        Boolean(s.activeUnbox) ||
+        Boolean(s.activeSocialEvent) ||
+        Boolean(s.machineCompletedBanner) ||
+        s.ftueSessionEndOpen
+      );
+    };
+
     const onPointerDown = (e: PointerEvent) => {
-      const state = useGameStore.getState();
-      if (state.activeModal !== 'none' || state.activeUnbox) return;
+      if (isBlockedByUI()) return;
       soundSynth.unlock();
       this.isPointerDown = true;
       updateAimFromClient(e.clientX, e.clientY);
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      const state = useGameStore.getState();
-      if (state.activeModal !== 'none' || state.activeUnbox) return;
+      if (isBlockedByUI()) return;
       if (this.isPointerDown || e.pointerType === 'mouse') {
         updateAimFromClient(e.clientX, e.clientY);
       }
@@ -508,14 +407,13 @@ export class PusherGameController {
       if (!this.isPointerDown) return;
       this.isPointerDown = false;
       updateAimFromClient(e.clientX, e.clientY);
-      this.tryDropActiveToy();
+      this.tryDropCurrentChip();
     };
 
     dom.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
 
-    // Cleanup closure stored on instance
     this.unbindEvents = () => {
       dom.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
@@ -523,60 +421,139 @@ export class PusherGameController {
     };
   }
 
-  private unbindEvents: () => void = () => {};
-
-  public tryDropActiveToy(): boolean {
+  public tryDropCurrentChip(): boolean {
+    if (!this.ready || !this.physics.isReady()) return false;
     const now = performance.now();
     if (now - this.lastDropTime < 220) return false;
 
     const store = useGameStore.getState();
-    if (store.activeModal !== 'none' || store.activeUnbox) return false;
-
-    if (!store.consumeToken()) {
-      store.pushToast('投放币不足！点击顶部「+15 广告补币」或等待自动恢复', 'pink');
+    const res = store.consumeDropTokens();
+    if (!res.ok) {
+      store.pushToast('兑换币用完啦！每 2 分钟自动恢复 1 枚，或点顶部「+15」补币', 'pink');
       soundSynth.playUiTap();
       return false;
     }
 
     this.lastDropTime = now;
-    store.recordDropAttempt();
+    const dropZ = this.getDropZ() + (Math.random() - 0.5) * 0.1;
+    const dropY = this.currentMachineId === 'M02' ? 3.55 : DROP_Y;
 
-    const toyId = store.equippedToyId;
-    const passiveActive = store.isPassiveUnlocked(toyId);
-
-    // Spawn slightly jittered in Z so vertical drops settle cleanly without infinite stacking
-    const dropZ = DROP_Z + (Math.random() - 0.5) * 0.12;
-    this.createToyEntity(toyId, this.aimX, DROP_Y, dropZ, 0, passiveActive, false);
-
+    this.spawnChipVisual(res.chip.colorIndex, res.chip.tier, this.aimX, dropY, dropZ, false);
     soundSynth.playDropRelease();
     platformAdapter.haptic('light');
+
+    this.handlePostDropSpawnsAndFtue(res.dropNumber);
     return true;
   }
 
-  /** Trigger Friend Raid Bomb Toy (好友捣蛋炸弹娃) */
-  public triggerRaidBomb(hostName = '捣蛋好友'): void {
-    if (!this.ready || !this.physics.isReady()) {
-      this.pendingRaidHost = hostName;
+  /**
+   * Handles both FTUE scripted spawns (drops 3, 4, 7, 10, 11, 19)
+   * and ongoing V2.0 regular deck pacing (Heavy Box cap 2, Event Block /9, Shield /7, Gold Brick /6).
+   */
+  private handlePostDropSpawnsAndFtue(dropNum: number): void {
+    const s = useGameStore.getState();
+
+    // FTUE fallback #1: Guarantee first Heavy Blind Box drops by drop #3
+    if (dropNum === FTUE_DROP_OVERRIDES.guaranteeFirstBoxByDrop && s.totalBoxesCollected === 0) {
+      setTimeout(() => {
+        if (!this.disposed && useGameStore.getState().totalBoxesCollected === 0) {
+          this.physics.nudgeHeavyBoxesForward(7.2);
+        }
+      }, 450);
+    }
+
+    // FTUE fallback #2: Guarantee >= 250 Build Coins by drop #4 so player upgrades Pusher Lv.1 smoothly
+    if (dropNum === 4 && s.buildCoins < 250) {
+      setTimeout(() => {
+        if (!this.disposed && useGameStore.getState().buildCoins < 250) {
+          this.physics.nudgeGoldBricksForward(6.5);
+        }
+      }, 400);
+    }
+
+    // FTUE Scripted Event Spawns (drops 7, 10, 11)
+    if (dropNum === 7 && s.ftueStep !== 'FTUE_COMPLETE') {
+      this.spawnSpecialVisual('event_block', 0.25, 2.8, 1.45, 'graffiti');
+      s.pushToast('🎨 串门事件块空降！推落它即可拜访好友机台', 'pink');
       return;
     }
-    const x = (Math.random() - 0.5) * 1.8;
-    const z = 0.65;
-    const entity = this.physics.spawnRaidBomb({ x, y: 4.0, z });
-    const mesh = createRaidBombMesh();
-    mesh.position.set(x, 4.0, z);
-    this.studio.scene.add(mesh);
-    this.visuals.set(entity.id, { mesh, springTimer: 0.25, targetScale: 1 });
-    useGameStore.getState().pushToast(`💣 ${hostName} 空投了星糖炸弹娃！`, 'pink');
-    soundSynth.playDropRelease();
+    if (dropNum === 10 && s.ftueStep !== 'FTUE_COMPLETE') {
+      this.spawnSpecialVisual('shield_token', -0.35, 2.8, 1.55);
+      s.pushToast('🛡️ 防尘亚克力罩空降！推落它保护你的机台', 'mint');
+      return;
+    }
+    if (dropNum === 11 && s.ftueStep !== 'FTUE_COMPLETE') {
+      this.spawnSpecialVisual('event_block', 0.15, 2.8, 1.4, 'sweep');
+      s.pushToast('📦 新的串门事件块空降！推落开启仓库大扫货', 'gold');
+      return;
+    }
+
+    // FTUE Drop #19: Friendly Shield Defense Demo (Abu launches paintball bounced by player's shield!)
+    if (dropNum === FTUE_DROP_OVERRIDES.demoIncomingPrankAtDrop && s.ftueStep !== 'FTUE_COMPLETE') {
+      const abu = getShopkeeperById('ai_abu');
+      const res = s.applyIncomingFriendPrank(abu);
+      if (res.blockedByShield) {
+        soundSynth.playMergeChime(2, 2);
+        s.advanceFtueStep('FTUE_08_SHIELD_DEFENSE_DEMO');
+        s.pushToast('🛡️ 防尘亚克力罩滑稽弹飞了阿布的涂鸦球！试试切换 2x 倍率！', 'mint');
+      }
+      return;
+    }
+
+    // Standard Pacing Spawns (respecting hard caps)
+    let heavyBoxCount = 0;
+    let eventBlockCount = 0;
+    let shieldCount = 0;
+    let goldBrickCount = 0;
+    for (const ent of this.physics.getEntities()) {
+      if (ent.kind === 'heavy_box') heavyBoxCount++;
+      else if (ent.kind === 'event_block') eventBlockCount++;
+      else if (ent.kind === 'shield_token') shieldCount++;
+      else if (ent.kind === 'gold_brick') goldBrickCount++;
+    }
+
+    // Heavy Blind Box: max 2, 2nd spawns every 10 drops into the REAR half
+    if (
+      dropNum > 5 &&
+      dropNum % DECK_BALANCE.heavyBox.secondBoxSpawnEveryDrops === 0 &&
+      heavyBoxCount < DECK_BALANCE.heavyBox.maxOnDeck
+    ) {
+      this.spawnHeavyBoxVisual((Math.random() - 0.5) * 2.4, 3.0, -1.05);
+    }
+
+    // Visit Event Block every 9 drops (max 1)
+    if (
+      dropNum > 12 &&
+      dropNum % DECK_BALANCE.specialBlocks.eventBlockEveryDrops === 0 &&
+      eventBlockCount < DECK_BALANCE.specialBlocks.eventMaxOnDeck
+    ) {
+      this.spawnSpecialVisual('event_block', (Math.random() - 0.5) * 2.6, 2.9, -0.8);
+    }
+
+    // Shield Token every 7 drops when shields < 3 (max 1 on deck)
+    if (
+      dropNum > 12 &&
+      dropNum % DECK_BALANCE.specialBlocks.shieldEveryDrops === 0 &&
+      s.shields < DECK_BALANCE.specialBlocks.shieldMaxInventory &&
+      shieldCount === 0
+    ) {
+      this.spawnSpecialVisual('shield_token', (Math.random() - 0.5) * 2.6, 2.9, -0.7);
+    }
+
+    // Gold Brick every 6 drops (max 2 on deck)
+    if (
+      dropNum > 4 &&
+      dropNum % DECK_BALANCE.specialBlocks.goldBrickEveryDrops === 0 &&
+      goldBrickCount < DECK_BALANCE.specialBlocks.goldBrickMaxOnDeck
+    ) {
+      this.spawnSpecialVisual('gold_brick', (Math.random() - 0.5) * 2.8, 2.9, -0.85);
+    }
   }
 
-  /** Debug helper: drop an instant mini shower of boxes */
-  public debugSpawnBoxShower(count = 4, golden = false): void {
-    for (let i = 0; i < count; i++) {
-      const x = -1.6 + (i / Math.max(1, count - 1)) * 3.2;
-      const z = -0.3 + Math.random() * 1.4;
-      this.createBoxEntity(x, 3.0 + i * 0.45, z, golden);
-    }
+  /** Debug hook: force spawn a Heavy Blind Box on deck */
+  public debugForceSpawnHeavyBox(): void {
+    this.spawnHeavyBoxVisual((Math.random() - 0.5) * 1.4, 3.1, 0.35);
+    useGameStore.getState().pushToast('🎁 已空投 1 个重型实体盲盒', 'gold');
   }
 
   private spawnShockwaveFX(origin: { x: number; y: number; z: number }, radius: number, colorHex: string): void {
@@ -584,34 +561,33 @@ export class PusherGameController {
     const ringMat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.88,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
     const mesh = new THREE.Mesh(ringGeo, ringMat);
-    mesh.rotation.x = -Math.PI / 2 + TABLE_SLOPE_RAD;
-    mesh.position.set(origin.x, PhysicsWorld.deckYAtZ(origin.z) + 0.14, origin.z);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(origin.x, this.physics.deckYAtZ(origin.z) + 0.14, origin.z);
     this.studio.scene.add(mesh);
     this.shockwaveRings.push({ mesh, age: 0, maxAge: 0.48, maxRadius: radius });
 
-    // Pastel confetti burst
-    const count = 16;
+    this.spawnConfettiBurst(origin, 16);
+  }
+
+  private spawnConfettiBurst(origin: { x: number; y: number; z: number }, count: number): void {
     for (let i = 0; i < count; i++) {
       const col = this.confettiColors[i % this.confettiColors.length];
-      const pMesh = new THREE.Mesh(
-        this.confettiGeo,
-        new THREE.MeshBasicMaterial({ color: col }),
-      );
-      pMesh.position.set(origin.x, origin.y + 0.35, origin.z);
+      const pMesh = new THREE.Mesh(this.confettiGeo, new THREE.MeshBasicMaterial({ color: col }));
+      pMesh.position.set(origin.x, origin.y + 0.3, origin.z);
       this.studio.scene.add(pMesh);
       const angle = (i / count) * Math.PI * 2 + Math.random() * 0.35;
-      const speed = 2.6 + Math.random() * 3.2;
+      const speed = 2.4 + Math.random() * 3.0;
       this.confetti.push({
         mesh: pMesh,
-        vel: new THREE.Vector3(Math.cos(angle) * speed, 3.4 + Math.random() * 3.0, Math.sin(angle) * speed + 1.0),
+        vel: new THREE.Vector3(Math.cos(angle) * speed, 3.2 + Math.random() * 2.8, Math.sin(angle) * speed + 0.8),
         rotVel: new THREE.Vector3(Math.random() * 10, Math.random() * 10, Math.random() * 10),
         age: 0,
-        maxAge: 0.9 + Math.random() * 0.4,
+        maxAge: 0.85 + Math.random() * 0.35,
       });
     }
   }
@@ -623,76 +599,52 @@ export class PusherGameController {
     const mergedIds = new Set<number>();
     const store = useGameStore.getState();
 
-    // 1. Surface & Pusher contacts (foley + landing/pusher passives + raid bomb)
+    // 1. Surface & M03 Plinko Bumper Peg Hits
     for (const hit of surfaceHits) {
-      const ent = hit.entity;
-      if (hit.speed > 1.3) {
-        soundSynth.playPlasticClack(hit.speed, ent.mass >= 1.4);
-      }
+      if (hit.hitPlinkoPegIndex >= 0 && hit.speed > 0.8) {
+        const cfg = MACHINES_CONFIG[this.currentMachineId];
+        const pegCoins = Math.round(
+          (cfg.physics.plinko?.coinPerPegHitBase ?? 15) * cfg.eraScale * store.multiplier,
+        );
+        store.addBuildCoins(pegCoins);
+        soundSynth.playCoinCollect();
 
-      // Raid bomb detonation on landing!
-      if (ent.kind === 'bomb' && !ent.bombDetonated && hit.speed > 1.2) {
-        ent.bombDetonated = true;
-        const p = ent.body.translation();
-        this.physics.applyShockwave(p, 4.2, 11.5, 1.35);
-        this.spawnShockwaveFX(p, 4.0, '#FF477E');
-        this.studio.addTrauma(0.72);
-        soundSynth.playBombShockwave();
-        platformAdapter.haptic('heavy');
-        mergedIds.add(ent.id);
-        continue;
-      }
-
-      if (ent.kind !== 'toy' || !ent.toyId) continue;
-      const toy = getToyById(ent.toyId);
-
-      // Lv.3 Pusher Surge passive (S01-11)
-      if (hit.hitPusher && ent.passiveActive && toy.passiveKey === 'pusher_surge') {
-        ent.body.applyImpulse({ x: 0, y: 0.08, z: 0.55 }, true);
-      }
-
-      // First landing passives
-      if (!ent.landedOnce && hit.speed > 2.4) {
-        ent.landedOnce = true;
-        if (ent.passiveActive) {
-          const p = ent.body.translation();
-          if (toy.passiveKey === 'landing_nudge') {
-            this.physics.applyShockwave(p, 1.85, 2.8, 0.75);
-          } else if (toy.passiveKey === 'double_bounce' && !ent.doubleBounceDone) {
-            ent.doubleBounceDone = true;
-            ent.body.applyImpulse({ x: 0, y: 3.4, z: 0.65 }, true);
-          } else if (toy.passiveKey === 'landing_shockwave') {
-            this.physics.applyShockwave(p, 2.5, 4.8, 0.95);
-            this.spawnShockwaveFX(p, 2.4, '#C084FC');
-            this.studio.addTrauma(0.32);
-          }
+        // Flash the glowing neon peg!
+        const pegMesh = this.machineVisuals?.plinkoPegMeshes[hit.hitPlinkoPegIndex];
+        if (pegMesh) {
+          const mat = pegMesh.material as THREE.MeshStandardMaterial;
+          mat.emissive.set('#FFD166');
+          mat.emissiveIntensity = 1.6;
+          setTimeout(() => {
+            if (!this.disposed) {
+              mat.emissive.set('#2EC4B6');
+              mat.emissiveIntensity = 0.75;
+            }
+          }, 180);
         }
+      } else if (hit.speed > 1.4) {
+        soundSynth.playPlasticClack(hit.speed, hit.entity.mass >= 2.0);
       }
     }
 
-    // 2. Entity-to-Entity contacts (Merge Shockwave & Clacks)
+    // 2. Entity-to-Entity Contacts: Same-Color & Same-Tier Vinyl Chip Merge!
     for (const pair of entityPairs) {
       const { entityA, entityB, relSpeed } = pair;
       if (mergedIds.has(entityA.id) || mergedIds.has(entityB.id)) continue;
 
       if (relSpeed > 1.2) {
-        soundSynth.playPlasticClack(relSpeed, entityA.mass >= 1.4 || entityB.mass >= 1.4);
+        soundSynth.playPlasticClack(relSpeed, entityA.mass >= 2.0 || entityB.mass >= 2.0);
       }
 
-      // Check Lv.3 side_flick passive (S01-07)
-      if (entityA.kind === 'toy' && entityA.passiveActive && entityA.toyId === 'S01-07' && relSpeed > 1.4) {
-        entityB.body.applyImpulse({ x: (Math.random() > 0.5 ? 1 : -1) * 1.1, y: 0.2, z: 0.6 }, true);
-      }
-
-      // Check Collision Merge: same toyId + same mergeTier (< 2) + crisp contact threshold
       if (
-        entityA.kind === 'toy' &&
-        entityB.kind === 'toy' &&
-        entityA.toyId &&
-        entityA.toyId === entityB.toyId &&
-        entityA.mergeTier === entityB.mergeTier &&
-        (entityA.mergeTier ?? 0) < 2 &&
-        relSpeed > 0.15
+        entityA.kind === 'chip' &&
+        entityB.kind === 'chip' &&
+        entityA.colorIndex !== undefined &&
+        entityA.colorIndex === entityB.colorIndex &&
+        entityA.chipTier !== undefined &&
+        entityA.chipTier === entityB.chipTier &&
+        entityA.chipTier < 4 &&
+        relSpeed > 0.16
       ) {
         mergedIds.add(entityA.id);
         mergedIds.add(entityB.id);
@@ -705,70 +657,49 @@ export class PusherGameController {
           z: (pA.z + pB.z) * 0.5,
         };
 
-        const toy = getToyById(entityA.toyId);
-        const nextTier = (entityA.mergeTier ?? 0) + 1;
-        const passiveActive = Boolean(entityA.passiveActive || entityB.passiveActive);
+        const nextTier = (entityA.chipTier + 1) as ChipTier;
+        const tierSpec = CHIP_TIERS[nextTier];
+        const colorStyle = CHIP_COLORS[entityA.colorIndex];
 
-        // Remove colliding pair and spawn evolved merged form
         this.removeEntityBoth(entityA.id);
         this.removeEntityBoth(entityB.id);
-        this.createToyEntity(toy.id, mid.x, mid.y, mid.z, nextTier, passiveActive, true);
+        this.spawnChipVisual(entityA.colorIndex, nextTier, mid.x, mid.y, mid.z, true);
 
-        // Compute shockwave modifiers from Lv.3 physical passives
-        let radius = store.physicsTuning.shockwaveRadius;
-        let force = store.physicsTuning.shockwaveForce * (1 + nextTier * 0.18);
-        if (passiveActive && toy.passiveKey === 'wide_shockwave') radius *= 1.1;
-        if (passiveActive && toy.passiveKey === 'merge_boost') force *= 1.25;
-        if (passiveActive && toy.passiveKey === 'ultimate_bulldozer') {
-          radius *= 1.28;
-          force *= 1.42;
-          // Double coin shower bonus for UR Lv.3 passive!
-          this.createCoinEntity(mid.x - 0.35, mid.y + 0.6, mid.z + 0.35);
-          this.createCoinEntity(mid.x + 0.35, mid.y + 0.6, mid.z + 0.35);
-        }
+        // Emit Radial Physics Shockwave pushing heavy boxes toward front cliff!
+        this.physics.applyShockwave(mid, tierSpec.shockRadius, tierSpec.shockImpulse, 1.0);
+        this.spawnShockwaveFX(mid, tierSpec.shockRadius, colorStyle.accentHex);
 
-        this.physics.applyShockwave(mid, radius, force, 1.05);
-        this.spawnShockwaveFX(mid, radius, toy.accentColor);
-
-        // Juice: 35ms micro hit-stop, trauma shake, ascending chime, combo/fever
-        this.hitStopTimer = 0.035;
+        // Micro hit-stop (30ms), camera shake, ascending chime
+        this.hitStopTimer = 0.03;
         this.comboResetTimer = 5.0;
-        this.studio.addTrauma(0.42);
+        this.studio.addTrauma(0.35 + nextTier * 0.06);
         store.recordMerge();
+
         const updated = useGameStore.getState();
         soundSynth.playMergeChime(updated.combo, nextTier);
         platformAdapter.haptic('medium');
 
         store.pushToast(
-          `✨ ${toy.name} 合体冲击波！${updated.combo > 1 ? ` ${updated.combo} 连击！` : ''}`,
+          `✨ ${colorStyle.symbol} 合成 Lv.${nextTier} 冲击波！${updated.combo > 1 ? ` ${updated.combo} 连击！` : ''}`,
           'pink',
         );
       }
-    }
-
-    // Clean up detonated bombs
-    for (const id of mergedIds) {
-      this.removeEntityBoth(id);
     }
   }
 
   private checkDropOffsAndReplenish(dt: number): void {
     const store = useGameStore.getState();
+    const eraScale = store.getEraScale();
+    const mult = store.multiplier;
+
     const toRemove: DynamicEntity[] = [];
-    let activeBoxCount = 0;
+    let activeChips = 0;
+    let activeHeavyBoxes = 0;
 
     for (const ent of this.physics.getEntities()) {
       const p = ent.body.translation();
-      if (ent.kind === 'box' || ent.kind === 'golden_box') {
-        activeBoxCount++;
-      }
-
-      // Coin magnet passive (S01-12) active near front zone
-      if (ent.kind === 'toy' && ent.passiveActive && ent.toyId === 'S01-12' && p.z > 2.2) {
-        this.physics.attractCoinsNear(p, 2.3);
-      }
-
-      // Drop-Off Collector check (y < -1.2)
+      if (ent.kind === 'chip') activeChips++;
+      if (ent.kind === 'heavy_box') activeHeavyBoxes++;
       if (p.y < -1.2) {
         toRemove.push(ent);
       }
@@ -776,64 +707,122 @@ export class PusherGameController {
 
     for (const ent of toRemove) {
       const p = ent.body.translation();
-      const isFrontCollect = p.z > 2.1 && Math.abs(p.x) < TABLE_WIDTH / 2 + 0.65;
+      const isFrontCollect = p.z > 2.1 && Math.abs(p.x) < TABLE_WIDTH / 2 + 0.7;
 
       if (isFrontCollect) {
-        if (ent.kind === 'box') {
-          store.enqueueBox('normal');
-          soundSynth.playBoxCollect(false);
-          platformAdapter.haptic('medium');
-          store.pushToast('🎁 推落 1 个星糖盲盒！点击底部盲盒托盘拆盒', 'mint');
-        } else if (ent.kind === 'golden_box') {
-          store.enqueueBox('golden');
+        if (ent.kind === 'chip' && ent.chipTier) {
+          const spec = CHIP_TIERS[ent.chipTier];
+          const coins = Math.round(spec.coinBase * eraScale * mult);
+          store.addBuildCoins(coins);
+          const fRes = store.addFever(spec.feverPts);
+          soundSynth.playCoinCollect();
+          if (fRes.triggeredFever) {
+            this.startFeverCelebration();
+          }
+        } else if (ent.kind === 'heavy_box') {
+          // Non-interrupting collection straight into bottom pulsing Unbox Tray!
+          store.collectHeavyBox('normal');
           soundSynth.playBoxCollect(true);
           platformAdapter.haptic('heavy');
-          store.pushToast('🌟 掉落黄金超级盒！可立即拆开或邀请好友「欧气借运」', 'gold');
-        } else if (ent.kind === 'coin') {
-          const equipped = getToyById(store.equippedToyId);
-          const doubleCoin =
-            equipped.passiveKey === 'ultimate_bulldozer' && store.isPassiveUnlocked(equipped.id);
-          const amt = doubleCoin ? 2 : 1;
-          store.refundToken(amt);
+          store.pushToast('🎁 重型实体盲盒落袋！随时点底部托盘摇盒拆袋', 'gold');
+        } else if (ent.kind === 'gold_brick') {
+          const coins = Math.round(DECK_BALANCE.specialBlocks.goldBrickCoinBase * eraScale * mult);
+          store.addBuildCoins(coins);
+          const fRes = store.addFever(DECK_BALANCE.specialBlocks.goldBrickFeverPts);
           soundSynth.playCoinCollect();
-          store.pushToast(`🪙 能量币回流 +${amt} 投放币`, 'gold');
-        } else if (ent.kind === 'toy') {
-          store.addPaintCoins(5);
+          store.pushToast(`🧱 建设金砖落袋 +${coins.toLocaleString()} 建设金！`, 'gold');
+          if (fRes.triggeredFever) this.startFeverCelebration();
+        } else if (ent.kind === 'fever_bean') {
+          const coins = Math.round(DECK_BALANCE.fever.rainCoinBaseValue * eraScale * mult);
+          store.addBuildCoins(coins);
           soundSynth.playCoinCollect();
-          store.pushToast('🎨 公仔落袋转化 +5 涂装币', 'info');
+        } else if (ent.kind === 'shield_token') {
+          const res = store.addShield(1);
+          soundSynth.playBoxPop();
+          if (res.added) {
+            store.pushToast('🛡️ 获得防尘亚克力罩！可弹飞好友涂鸦恶作剧', 'mint');
+          } else {
+            store.pushToast(`🛡️ 防尘罩已满，自动转化 +${res.overflowCoins} 建设金`, 'gold');
+          }
+        } else if (ent.kind === 'event_block') {
+          soundSynth.playBoxCollect(true);
+          if (ent.forcedEvent === 'graffiti') {
+            store.advanceFtueStep('FTUE_04_FIRST_GRAFFITI');
+            store.triggerSocialEvent('graffiti', FTUE_DROP_OVERRIDES.firstGraffitiOverride.shopkeeperId, true);
+          } else if (ent.forcedEvent === 'sweep') {
+            store.advanceFtueStep('FTUE_06_FIRST_SWEEP');
+            store.triggerSocialEvent('sweep', FTUE_DROP_OVERRIDES.firstSweepOverride.shopkeeperId, true);
+          } else {
+            store.triggerSocialEvent();
+          }
         }
       }
 
       this.removeEntityBoth(ent.id);
     }
 
-    // Dynamic Deck Replenishment: auto air-drop fresh boxes whenever active boxes < 6
+    // Dynamic Deck Replenishment
     this.replenishTimer += dt;
-    if (activeBoxCount < 6 && this.replenishTimer > 1.35) {
+    if (this.replenishTimer > 1.2) {
       this.replenishTimer = 0;
-      const toSpawn = Math.min(2, 7 - activeBoxCount);
-      for (let i = 0; i < toSpawn; i++) {
-        const x = (Math.random() - 0.5) * 4.2;
-        const z = -1.55 + Math.random() * 0.9;
-        const isGolden = Math.random() < 0.12 && !store.goldenBox;
-        this.createBoxEntity(x, 2.8 + i * 0.5, z, isGolden);
+
+      // Always keep at least 1 Heavy Blind Box on deck (max 2) — always rear half!
+      if (activeHeavyBoxes < 1 && store.totalDrops >= 3) {
+        this.spawnHeavyBoxVisual((Math.random() - 0.5) * 2.2, 3.0, -1.15);
       }
-      // Also sprinkle an energy coin occasionally
-      if (Math.random() < 0.55) {
-        this.createCoinEntity((Math.random() - 0.5) * 4.0, 2.6, -1.2 + Math.random() * 0.8);
+
+      // Deck fullness safety net: if active chips < 14, drop 4 free Lv.1 chips at rear
+      if (activeChips < DECK_BALANCE.minActiveChips) {
+        for (let i = 0; i < DECK_BALANCE.refillChipCount; i++) {
+          const x = -1.8 + i * 1.2 + (Math.random() - 0.5) * 0.25;
+          const z = -1.4 + Math.random() * 0.55;
+          this.spawnChipVisual(Math.floor(Math.random() * 4), 1, x, 2.3 + i * 0.25, z);
+        }
       }
     }
   }
 
-  private updateFX(dt: number): void {
+  private startFeverCelebration(): void {
+    this.feverRainWavesLeft = 5;
+    this.feverRainTimer = 0.2;
+    this.studio.addTrauma(0.5);
+    soundSynth.playRarityFanfare('SR');
+    useGameStore.getState().pushToast('🔥 狂热模式开启！10 秒加速推台 + 防漏挡板 + 金豆雨！', 'gold');
+  }
+
+  private updateFX(dt: number, feverActive: boolean): void {
+    // Fever 5-wave Build Coin Bean Rain (10 beans total)
+    if (feverActive && this.feverRainWavesLeft > 0) {
+      this.feverRainTimer -= dt;
+      if (this.feverRainTimer <= 0) {
+        this.feverRainWavesLeft--;
+        this.feverRainTimer = 1.65;
+        for (let i = 0; i < 2; i++) {
+          const x = (Math.random() - 0.5) * 3.8;
+          const z = 0.8 + Math.random() * 1.8;
+          this.spawnSpecialVisual('fever_bean', x, 3.2 + i * 0.4, z);
+        }
+      }
+    }
+
+    // Reset fever meter once Fever finishes
+    if (this.wasFeverActive && !feverActive) {
+      useGameStore.setState({ fever: 0 });
+    }
+    this.wasFeverActive = feverActive;
+
+    // Spin M01..M04 Lv.3 Holographic Marquee topper
+    if (this.machineVisuals?.topSignSpinner) {
+      this.machineVisuals.topSignSpinner.rotation.y += dt * 1.8;
+    }
+
     // Shockwave rings
     for (let i = this.shockwaveRings.length - 1; i >= 0; i--) {
       const fx = this.shockwaveRings[i];
       fx.age += dt;
       const t = Math.min(1, fx.age / fx.maxAge);
-      const scale = 0.6 + t * fx.maxRadius * 2.1;
-      fx.mesh.scale.setScalar(scale);
-      (fx.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+      fx.mesh.scale.setScalar(0.55 + t * fx.maxRadius * 2.0);
+      (fx.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.88;
       if (fx.age >= fx.maxAge) {
         this.studio.scene.remove(fx.mesh);
         fx.mesh.geometry.dispose();
@@ -846,13 +835,11 @@ export class PusherGameController {
     for (let i = this.confetti.length - 1; i >= 0; i--) {
       const c = this.confetti[i];
       c.age += dt;
-      c.vel.y -= 10.5 * dt;
+      c.vel.y -= 10.2 * dt;
       c.mesh.position.addScaledVector(c.vel, dt);
       c.mesh.rotation.x += c.rotVel.x * dt;
       c.mesh.rotation.y += c.rotVel.y * dt;
-      c.mesh.rotation.z += c.rotVel.z * dt;
-      const fade = 1 - c.age / c.maxAge;
-      c.mesh.scale.setScalar(Math.max(0.01, fade));
+      c.mesh.scale.setScalar(Math.max(0.01, 1 - c.age / c.maxAge));
       if (c.age >= c.maxAge) {
         this.studio.scene.remove(c.mesh);
         (c.mesh.material as THREE.Material).dispose();
@@ -860,28 +847,32 @@ export class PusherGameController {
       }
     }
 
-    // Subtle idle float on aim preview toy
-    if (this.aimPreviewToy) {
-      this.aimPreviewToy.rotation.y = Math.sin(this.elapsedSec * 1.8) * 0.32;
-      this.aimPreviewToy.position.y = -0.1 + Math.sin(this.elapsedSec * 3.4) * 0.06;
+    // Gentle idle spin on aim preview chip
+    if (this.aimPreviewChip) {
+      this.aimPreviewChip.rotation.y += dt * 1.6;
+      this.aimPreviewChip.position.y = Math.sin(this.elapsedSec * 3.5) * 0.06;
     }
   }
 
   private syncPhysicsToVisuals(dt: number): void {
-    // Sync pusher bar mesh
+    if (!this.machineVisuals) return;
+
     const pt = this.physics.getPusherTransform();
-    this.pusherMesh.position.set(pt.x, pt.y, pt.z);
+    this.machineVisuals.pusherMesh.position.set(pt.x, pt.y, pt.z);
     soundSynth.updatePusherHum(pt.speedNorm);
 
-    // Sync side guard rails
+    const upt = this.physics.getUpperPusherTransform();
+    if (upt && this.machineVisuals.upperPusherMesh) {
+      this.machineVisuals.upperPusherMesh.position.set(upt.x, upt.y, upt.z);
+    }
+
     const lift = this.physics.getSideRailLift();
     const railY = -1.15 + lift * 1.72;
-    this.leftRailMesh.position.y = railY;
-    this.rightRailMesh.position.y = railY;
-    this.leftRailMesh.visible = lift > 0.02;
-    this.rightRailMesh.visible = lift > 0.02;
+    this.machineVisuals.leftFeverRail.position.y = railY;
+    this.machineVisuals.rightFeverRail.position.y = railY;
+    this.machineVisuals.leftFeverRail.visible = lift > 0.02;
+    this.machineVisuals.rightFeverRail.visible = lift > 0.02;
 
-    // Sync dynamic entities
     for (const ent of this.physics.getEntities()) {
       const vis = this.visuals.get(ent.id);
       if (!vis) continue;
@@ -892,7 +883,7 @@ export class PusherGameController {
 
       if (vis.springTimer > 0) {
         vis.springTimer = Math.max(0, vis.springTimer - dt);
-        const p = 1 - vis.springTimer / 0.34;
+        const p = 1 - vis.springTimer / 0.3;
         const bounce = 1 + Math.sin(p * Math.PI * 1.6) * 0.22 * (1 - p);
         vis.mesh.scale.setScalar(vis.targetScale * bounce);
       }
@@ -910,14 +901,18 @@ export class PusherGameController {
     updateMaterialUniforms(this.elapsedSec);
 
     const state = useGameStore.getState();
+    const pausedByModal =
+      state.activeModal !== 'none' ||
+      Boolean(state.activeUnbox) ||
+      Boolean(state.activeSocialEvent);
 
-    // Pause heavy pusher physics while inside full-screen 3D modals to keep GPU at 60 FPS
-    if (state.activeModal === 'none' && !state.activeUnbox) {
+    if (!pausedByModal && this.physics.isReady()) {
+      const feverActive = state.feverUntil > Date.now();
+
       if (this.hitStopTimer > 0) {
         this.hitStopTimer -= rawDt;
       } else {
-        const sideRailsActive = state.sideRailsUntil > Date.now();
-        const { entityPairs, surfaceHits } = this.physics.step(rawDt, sideRailsActive);
+        const { entityPairs, surfaceHits } = this.physics.step(rawDt, feverActive);
         this.handleCollisions(entityPairs, surfaceHits);
         this.checkDropOffsAndReplenish(rawDt);
       }
@@ -925,12 +920,12 @@ export class PusherGameController {
       if (this.comboResetTimer > 0) {
         this.comboResetTimer -= rawDt;
         if (this.comboResetTimer <= 0 && state.combo > 0) {
-          state.setComboAndFever(0, 0);
+          state.setCombo(0);
         }
       }
 
       this.syncPhysicsToVisuals(rawDt);
-      this.updateFX(rawDt);
+      this.updateFX(rawDt, feverActive);
       this.studio.update(rawDt);
       this.studio.render();
     }

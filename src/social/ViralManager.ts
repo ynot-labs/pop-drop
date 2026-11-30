@@ -5,7 +5,7 @@ import {
   type ShowcaseThemeId,
 } from '../data/series01';
 
-export type ViralMode = 'group_case' | 'borrow_luck' | 'showcase' | 'raid';
+export type ViralMode = 'group_case' | 'showcase' | 'visit_prank';
 
 export interface GroupCaseSlot {
   index: number; // 1..12
@@ -19,13 +19,6 @@ export interface GroupCasePayload {
   slots: GroupCaseSlot[];
 }
 
-export interface BorrowLuckPayload {
-  id: string;
-  host: string;
-  luckBoost: number; // 0..100
-  helpers: string[];
-}
-
 export interface ShowcasePayload {
   host: string;
   theme: ShowcaseThemeId;
@@ -33,17 +26,15 @@ export interface ShowcasePayload {
   spareIds: string[];
 }
 
-export interface RaidPayload {
+export interface VisitPrankPayload {
   host: string;
-  power: number;
   message: string;
 }
 
 export type IncomingViralLink =
   | { mode: 'group_case'; data: GroupCasePayload }
-  | { mode: 'borrow_luck'; data: BorrowLuckPayload }
   | { mode: 'showcase'; data: ShowcasePayload }
-  | { mode: 'raid'; data: RaidPayload };
+  | { mode: 'visit_prank'; data: VisitPrankPayload };
 
 /** UTF-8 safe compact Base64URL codec */
 export function encodePayload(obj: unknown): string {
@@ -89,21 +80,7 @@ export function parseIncomingViralUrl(): IncomingViralLink | null {
     if (decoded && Array.isArray(decoded.slots) && decoded.slots.length === 12) {
       return { mode: 'group_case', data: decoded };
     }
-    // Graceful fallback so bare `?mode=group_case` works directly in testing
     return { mode: 'group_case', data: generateFreshGroupCase('星糖团长') };
-  }
-
-  if (mode === 'borrow_luck') {
-    const decoded = rawPayload ? decodePayload<BorrowLuckPayload>(rawPayload) : null;
-    return {
-      mode: 'borrow_luck',
-      data: decoded ?? {
-        id: 'GOLD-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
-        host: '星糖收藏家',
-        luckBoost: 25,
-        helpers: ['小糖豆'],
-      },
-    };
   }
 
   if (mode === 'showcase') {
@@ -119,14 +96,13 @@ export function parseIncomingViralUrl(): IncomingViralLink | null {
     };
   }
 
-  if (mode === 'raid') {
-    const decoded = rawPayload ? decodePayload<RaidPayload>(rawPayload) : null;
+  if (mode === 'visit_prank') {
+    const decoded = rawPayload ? decodePayload<VisitPrankPayload>(rawPayload) : null;
     return {
-      mode: 'raid',
+      mode: 'visit_prank',
       data: decoded ?? {
-        host: '捣蛋好友',
-        power: 1.35,
-        message: '空投一颗星糖炸弹娃帮你震落盲盒，顺走 1 盒常规款嘿嘿！',
+        host: '星糖好邻居',
+        message: '来你的潮玩店串门贴了张“到此一游”贴纸，快来回礼吧！',
       },
     };
   }
@@ -139,10 +115,9 @@ export function parseIncomingViralUrl(): IncomingViralLink | null {
  * Strictly non-duplicate among slots 1-12; hidden SSR/UR replaces 1 regular slot.
  */
 export function generateFreshGroupCase(hostName = '我'): GroupCasePayload {
-  const regulars = SERIES_01_TOYS.filter((t) => !t.isHidden).map((t) => t.id); // 12 unique (9R + 3SR)
+  const regulars = SERIES_01_TOYS.filter((t) => !t.isHidden).map((t) => t.id);
   const pool = [...regulars];
 
-  // 28% chance a hidden SSR/UR replaces 1 random regular slot in the case
   const hiddenRoll = Math.random();
   if (hiddenRoll < 0.08) {
     pool[Math.floor(Math.random() * pool.length)] = 'S01-14';
@@ -150,7 +125,6 @@ export function generateFreshGroupCase(hostName = '我'): GroupCasePayload {
     pool[Math.floor(Math.random() * pool.length)] = 'S01-13';
   }
 
-  // Fisher-Yates shuffle
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -184,9 +158,6 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-/**
- * Generates a 9:16 HTML5 Canvas Share Poster for 12-box Group Case.
- */
 export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
   const canvas = document.createElement('canvas');
   canvas.width = 720;
@@ -194,7 +165,6 @@ export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Pastel Studio Gradient Backdrop
   const grad = ctx.createLinearGradient(0, 0, 0, 1280);
   grad.addColorStop(0, '#FFF5EC');
   grad.addColorStop(0.5, '#F5E7FB');
@@ -202,26 +172,14 @@ export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 720, 1280);
 
-  // Decorative studio soft blobs
-  ctx.fillStyle = 'rgba(255, 180, 162, 0.28)';
-  ctx.beginPath();
-  ctx.arc(110, 180, 140, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(189, 178, 255, 0.30)';
-  ctx.beginPath();
-  ctx.arc(620, 1080, 170, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Header Badge
   drawRoundedRect(ctx, 180, 56, 360, 48, 24);
   ctx.fillStyle = '#FF6B9D';
   ctx.fill();
   ctx.fillStyle = '#FFFFFF';
   ctx.font = 'bold 24px "PingFang SC", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('POP DROP! 潮玩推推盒', 360, 88);
+  ctx.fillText('POP DROP! 潮玩推推盒 V2', 360, 88);
 
-  // Title
   ctx.fillStyle = '#2F243A';
   ctx.font = 'bold 46px "PingFang SC", sans-serif';
   ctx.fillText('星糖漫游 · 12盒端箱拼团', 360, 164);
@@ -231,7 +189,6 @@ export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
   ctx.font = '600 24px "PingFang SC", sans-serif';
   ctx.fillText(`端箱编号 ${groupCase.id}  |  已拆 ${openedCount}/12 盒 · 严选不重款`, 360, 210);
 
-  // Outer Acrylic Case Frame
   drawRoundedRect(ctx, 48, 248, 624, 710, 36);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
   ctx.fill();
@@ -239,7 +196,6 @@ export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
   ctx.stroke();
 
-  // 3x4 Grid of Blind Boxes
   const cols = 3;
   const cellW = 178;
   const cellH = 152;
@@ -263,29 +219,28 @@ export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
       ctx.strokeStyle = toy.accentColor;
       ctx.stroke();
 
-      // Rarity tag
       drawRoundedRect(ctx, x + 12, y + 12, 54, 26, 13);
-      ctx.fillStyle = toy.rarity === 'UR' ? '#EC4899' : toy.rarity === 'SSR' ? '#7C3AED' : toy.rarity === 'SR' ? '#F472B6' : '#8B7BA4';
+      ctx.fillStyle =
+        toy.rarity === 'UR'
+          ? '#EC4899'
+          : toy.rarity === 'SSR'
+            ? '#7C3AED'
+            : toy.rarity === 'SR'
+              ? '#F472B6'
+              : '#8B7BA4';
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.font = 'bold 15px sans-serif';
       ctx.fillText(toy.rarity, x + 39, y + 30);
 
-      // Cute chibi icon circle
       ctx.fillStyle = toy.accentColor;
       ctx.beginPath();
       ctx.arc(x + cellW / 2, y + 72, 26, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#2F243A';
-      ctx.beginPath();
-      ctx.arc(x + cellW / 2 - 8, y + 70, 3.5, 0, Math.PI * 2);
-      ctx.arc(x + cellW / 2 + 8, y + 70, 3.5, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#2F243A';
       ctx.font = 'bold 19px "PingFang SC", sans-serif';
       ctx.fillText(toy.name, x + cellW / 2, y + 122);
-
       ctx.fillStyle = '#6B5A7E';
       ctx.font = '14px "PingFang SC", sans-serif';
       ctx.fillText(`by ${slot.openedBy}`, x + cellW / 2, y + 142);
@@ -295,59 +250,30 @@ export function generateGroupCasePoster(groupCase: GroupCasePayload): string {
       boxGrad.addColorStop(1, '#DDD6FE');
       ctx.fillStyle = boxGrad;
       ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.stroke();
-
       ctx.fillStyle = '#7C3AED';
       ctx.font = 'bold 38px sans-serif';
       ctx.fillText('?', x + cellW / 2, y + 84);
-
       ctx.fillStyle = '#5B4B75';
       ctx.font = 'bold 17px "PingFang SC", sans-serif';
       ctx.fillText(`#${slot.index} 待好友拆盒`, x + cellW / 2, y + 128);
     }
   });
 
-  // Footer CTA Card
   drawRoundedRect(ctx, 48, 988, 624, 232, 32);
   ctx.fillStyle = '#2F243A';
   ctx.fill();
-
   ctx.fillStyle = '#FFD166';
   ctx.font = 'bold 28px "PingFang SC", sans-serif';
   ctx.textAlign = 'left';
-  ctx.fillText('🎁 帮我拆一盒，免费领同款盲盒！', 84, 1050);
-
+  ctx.fillText('🎁 帮我拆一盒，免费领同款盲盒！', 84, 1054);
   ctx.fillStyle = '#E9D5FF';
   ctx.font = '22px "PingFang SC", sans-serif';
-  ctx.fillText('· 12 格全端齐，团长必出 SSR/UR 隐藏款', 84, 1098);
-  ctx.fillText('· 1秒免教程直接物理摇盒 · 撕袋出娃', 84, 1136);
-  ctx.fillText('· 复制链接打开即可立即开拆', 84, 1174);
-
-  // Decorative mini QR badge
-  drawRoundedRect(ctx, 540, 1030, 102, 102, 16);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fill();
-  ctx.fillStyle = '#2F243A';
-  for (let r = 0; r < 5; r++) {
-    for (let c = 0; c < 5; c++) {
-      if ((r + c * 3 + groupCase.id.charCodeAt(r % groupCase.id.length)) % 2 === 0) {
-        ctx.fillRect(554 + c * 15, 1044 + r * 15, 12, 12);
-      }
-    }
-  }
-  ctx.fillStyle = '#C4B5FD';
-  ctx.font = 'bold 14px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('POP DROP', 591, 1156);
+  ctx.fillText('· 12 格严选绝不重款，端满必出 SSR/UR 隐藏款', 84, 1106);
+  ctx.fillText('· 零门槛直接物理摇盒 · 撕袋收进 3D 娃柜', 84, 1148);
 
   return canvas.toDataURL('image/png');
 }
 
-/**
- * Generates a 9:16 HTML5 Canvas Poster for 3D Acrylic Showcase & 1:1 Swap.
- */
 export function generateShowcasePoster(
   ownedIds: string[],
   spareIds: string[],
@@ -376,7 +302,6 @@ export function generateShowcasePoster(
     const textSecondary = isDark ? '#D8B4FE' : '#6D5885';
 
     const finishPoster = () => {
-      // Header
       drawRoundedRect(ctx, 185, 48, 350, 46, 23);
       ctx.fillStyle = theme.accentLed;
       ctx.fill();
@@ -397,13 +322,9 @@ export function generateShowcasePoster(
           : 'Series 01 星糖漫游 · 持续收集中！';
       ctx.fillText(swapHint, 360, 194);
 
-      // Roster pill strip below snapshot
       drawRoundedRect(ctx, 44, 830, 632, 396, 30);
       ctx.fillStyle = isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.82)';
       ctx.fill();
-      ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(255,255,255,0.95)';
-      ctx.lineWidth = 3;
-      ctx.stroke();
 
       ctx.fillStyle = textPrimary;
       ctx.font = 'bold 24px "PingFang SC", sans-serif';
@@ -431,15 +352,6 @@ export function generateShowcasePoster(
         ctx.font = 'bold 14px "PingFang SC", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(isOwned ? toy.name.slice(0, 2) : '?', cx, cy + 5);
-
-        if (isSpare) {
-          drawRoundedRect(ctx, cx - 22, cy + 20, 44, 18, 9);
-          ctx.fillStyle = '#FF5D8F';
-          ctx.fill();
-          ctx.fillStyle = '#FFFFFF';
-          ctx.font = 'bold 11px sans-serif';
-          ctx.fillText('可换', cx, cy + 33);
-        }
       });
 
       ctx.fillStyle = textSecondary;
@@ -456,25 +368,16 @@ export function generateShowcasePoster(
         ctx.save();
         drawRoundedRect(ctx, 44, 224, 632, 580, 32);
         ctx.clip();
-        // Cover-fit WebGL snapshot
         const scale = Math.max(632 / img.width, 580 / img.height);
         const dw = img.width * scale;
         const dh = img.height * scale;
         ctx.drawImage(img, 44 + (632 - dw) / 2, 224 + (580 - dh) / 2, dw, dh);
         ctx.restore();
-
-        drawRoundedRect(ctx, 44, 224, 632, 580, 32);
-        ctx.lineWidth = 4;
-        ctx.strokeStyle = theme.ledColor;
-        ctx.stroke();
         finishPoster();
       };
       img.onerror = finishPoster;
       img.src = snapshotDataUrl;
     } else {
-      drawRoundedRect(ctx, 44, 224, 632, 580, 32);
-      ctx.fillStyle = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.6)';
-      ctx.fill();
       finishPoster();
     }
   });

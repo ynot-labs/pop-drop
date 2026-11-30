@@ -199,6 +199,24 @@ export class StudioScene {
     this.scene.add(studioFloor);
   }
 
+  public setBackdropColors(topHex: string, bottomHex: string): void {
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = 4;
+    bgCanvas.height = 256;
+    const ctx = bgCanvas.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createLinearGradient(0, 0, 0, 256);
+      grad.addColorStop(0, topHex);
+      grad.addColorStop(1, bottomHex);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 4, 256);
+    }
+    const bgTex = new THREE.CanvasTexture(bgCanvas);
+    bgTex.colorSpace = THREE.SRGBColorSpace;
+    this.scene.background = bgTex;
+    this.scene.fog = new THREE.Fog(bottomHex, 20, 42);
+  }
+
   public handleResize(): void {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);

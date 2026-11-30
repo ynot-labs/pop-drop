@@ -1,22 +1,34 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import type { ToyConfig } from '../data/series01';
-import { DEFAULT_PHYSICS_TUNING, type PhysicsTuning } from '../store/useGameStore';
+import {
+  CHIP_TIERS,
+  DECK_BALANCE,
+  MACHINES_CONFIG,
+  type ChipTier,
+  type MachineId,
+} from '../data/balance';
+import {
+  DEFAULT_PHYSICS_OVERRIDE,
+  type PhysicsTuningOverride,
+} from '../store/useGameStore';
 
-export type BodyKind = 'toy' | 'box' | 'golden_box' | 'coin' | 'bomb';
+export type BodyKind =
+  | 'chip'
+  | 'heavy_box'
+  | 'event_block'
+  | 'shield_token'
+  | 'gold_brick'
+  | 'fever_bean';
 
 export interface DynamicEntity {
   id: number;
   kind: BodyKind;
   body: RAPIER.RigidBody;
   colliderHandles: number[];
-  toyId?: string;
-  mergeTier?: number; // 0 = base, 1 = evolved x1.22, 2 = mega x1.42
-  passiveActive?: boolean;
+  colorIndex?: number;
+  chipTier?: ChipTier;
+  forcedEvent?: 'graffiti' | 'sweep';
   mass: number;
   spawnedAt: number;
-  landedOnce?: boolean;
-  doubleBounceDone?: boolean;
-  bombDetonated?: boolean;
 }
 
 export interface CollisionPairEvent {
@@ -28,50 +40,68 @@ export interface CollisionPairEvent {
 export interface SurfaceHitEvent {
   entity: DynamicEntity;
   speed: number;
-  hitPusher: boolean;
+  hitPlinkoPegIndex: number; // -1 if not a Plinko peg
 }
 
 export const TABLE_WIDTH = 6.2;
 export const TABLE_DEPTH = 7.8;
-export const TABLE_SLOPE_RAD = (2.5 * Math.PI) / 180; // 2.5 degrees downward toward +Z
 export const PUSHER_WIDTH = 5.96;
 export const PUSHER_HEIGHT = 0.72;
 export const PUSHER_DEPTH = 3.1;
 export const PUSHER_BASE_Z = -2.15;
 
+export const UPPER_DECK_DEPTH = 3.0;
+export const UPPER_PUSHER_DEPTH = 1.65;
+export const UPPER_PUSHER_BASE_Z = -3.15;
+
+export function getPlinkoPegPositions(): Array<{ x: number; y: number; z: number }> {
+  // 7 staggered bumper pegs across the tilted rear Plinko zone
+  return [
+    { x: -1.7, y: 2.85, z: -2.05 },
+    { x: 0.0, y: 2.85, z: -2.05 },
+    { x: 1.7, y: 2.85, z: -2.05 },
+    { x: -0.9, y: 2.15, z: -1.78 },
+    { x: 0.9, y: 2.15, z: -1.78 },
+    { x: -1.8, y: 1.5, z: -1.52 },
+    { x: 1.8, y: 1.5, z: -1.52 },
+  ];
+}
+
 export class PhysicsWorld {
   public world!: RAPIER.World;
   public eventQueue!: RAPIER.EventQueue;
 
-  private deckCollider!: RAPIER.Collider;
-  private pusherBody!: RAPIER.RigidBody;
-  private pusherColliderHandle = -1;
-  private leftRailBody!: RAPIER.RigidBody;
-  private rightRailBody!: RAPIER.RigidBody;
+  private machineId: MachineId = 'M01';
+  private deckCollider: RAPIER.Collider | null = null;
+  private pusherBody: RAPIER.RigidBody | null = null;
+  private upperPusherBody: RAPIER.RigidBody | null = null;
+  private leftRailBody: RAPIER.RigidBody | null = null;
+  private rightRailBody: RAPIER.RigidBody | null = null;
+  private plinkoPegHandleToIndex = new Map<number, number>();
 
   private entities = new Map<number, DynamicEntity>();
   private colliderToEntity = new Map<number, DynamicEntity>();
   private nextEntityId = 1;
 
-  private pusherTime = 0;
-  private sideRailLift = 0; // 0..1
-  private tuning: PhysicsTuning = { ...DEFAULT_PHYSICS_TUNING };
-  private ddaFrictionMultiplier = 1.0;
+  private pusherPhase = 0;
+  private upperPusherPhase = Math.PI * 0.7; // out of phase for M02 dual cascade!
+  private sideRailLift = 0;
+  private override: PhysicsTuningOverride = { ...DEFAULT_PHYSICS_OVERRIDE };
+  private ddaActive = false;
 
   private static rapierInitPromise: Promise<void> | null = null;
   private initialized = false;
   private disposed = false;
 
-  public async init(): Promise<void> {
+  public async init(machineId: MachineId = 'M01'): Promise<void> {
     if (!PhysicsWorld.rapierInitPromise) {
       PhysicsWorld.rapierInitPromise = RAPIER.init();
     }
     await PhysicsWorld.rapierInitPromise;
     if (this.disposed) return;
 
-    this.world = new RAPIER.World({ x: 0, y: -15.5, z: 0 });
-    this.eventQueue = new RAPIER.EventQueue(true);
-    this.buildMachineStaticColliders();
+    this.machineId = machineId;
+    this.createWorldForMachine(machineId);
     this.initialized = true;
   }
 
@@ -79,53 +109,95 @@ export class PhysicsWorld {
     return this.initialized && !this.disposed;
   }
 
-  public setTuning(tuning: PhysicsTuning): void {
-    this.tuning = { ...tuning };
+  public rebuildForMachine(machineId: MachineId): void {
+    if (this.disposed) return;
+    this.machineId = machineId;
+    this.destroyWorldOnly();
+    this.createWorldForMachine(machineId);
+    this.initialized = true;
+  }
+
+  private destroyWorldOnly(): void {
+    this.entities.clear();
+    this.colliderToEntity.clear();
+    this.plinkoPegHandleToIndex.clear();
+    this.deckCollider = null;
+    this.pusherBody = null;
+    this.upperPusherBody = null;
+    this.leftRailBody = null;
+    this.rightRailBody = null;
+    if (this.eventQueue) {
+      try {
+        this.eventQueue.free();
+      } catch {
+        // ignore
+      }
+    }
+    if (this.world) {
+      try {
+        this.world.free();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private createWorldForMachine(machineId: MachineId): void {
+    const cfg = MACHINES_CONFIG[machineId];
+    this.world = new RAPIER.World({ x: 0, y: cfg.physics.gravityY, z: 0 });
+    this.eventQueue = new RAPIER.EventQueue(true);
+    this.pusherPhase = 0;
+    this.upperPusherPhase = Math.PI * 0.75;
+    this.buildMachineStaticColliders();
+  }
+
+  public setOverride(override: PhysicsTuningOverride): void {
+    this.override = { ...override };
     this.applyDeckFriction();
   }
 
   public setDdaActive(active: boolean): void {
-    this.ddaFrictionMultiplier = active ? 0.85 : 1.0;
+    this.ddaActive = active;
     this.applyDeckFriction();
   }
 
   private applyDeckFriction(): void {
-    if (this.deckCollider) {
-      this.deckCollider.setFriction(this.tuning.deckFriction * this.ddaFrictionMultiplier);
-    }
+    if (!this.deckCollider) return;
+    const base = MACHINES_CONFIG[this.machineId].physics.deckFriction;
+    const ddaMult = this.ddaActive ? DECK_BALANCE.heavyBox.ddaFrictionMultiplier : 1.0;
+    this.deckCollider.setFriction(base * ddaMult * this.override.deckFrictionMult);
   }
 
-  /** Helper: deck surface Y at any Z position given the 2.5 deg downward slope */
-  public static deckYAtZ(z: number): number {
-    return -Math.sin(TABLE_SLOPE_RAD) * z;
+  public deckYAtZ(z: number): number {
+    const tiltRad = (MACHINES_CONFIG[this.machineId].physics.deckTiltDeg * Math.PI) / 180;
+    return -Math.sin(tiltRad) * z;
   }
 
   private buildMachineStaticColliders(): void {
-    // 1. Main glossy acrylic pusher deck (6.2 x 7.8 sloped 2.5 deg toward +Z)
-    const deckRot = new RAPIER.Quaternion(
-      Math.sin(TABLE_SLOPE_RAD / 2),
-      0,
-      0,
-      Math.cos(TABLE_SLOPE_RAD / 2),
-    );
+    const cfg = MACHINES_CONFIG[this.machineId];
+    const tiltRad = (cfg.physics.deckTiltDeg * Math.PI) / 180;
+    const deckRot = new RAPIER.Quaternion(Math.sin(tiltRad / 2), 0, 0, Math.cos(tiltRad / 2));
+
+    // 1. Main pusher deck
     const deckBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.25, 0).setRotation(deckRot),
     );
     this.deckCollider = this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(TABLE_WIDTH / 2, 0.25, TABLE_DEPTH / 2)
-        .setFriction(this.tuning.deckFriction)
-        .setRestitution(0.18),
+        .setFriction(cfg.physics.deckFriction)
+        .setRestitution(0.16),
       deckBody,
     );
+    this.applyDeckFriction();
 
-    // 2. Low side gutter lips (height 0.14) so items can still spill sideways unless Side Rails are active
+    // 2. Side gutter lips
     const lipHalfW = 0.08;
-    const lipHalfH = 0.08;
+    const lipHalfH = 0.09;
     const lipHalfD = (TABLE_DEPTH - 0.5) / 2;
     [-1, 1].forEach((side) => {
       const lipBody = this.world.createRigidBody(
         RAPIER.RigidBodyDesc.fixed()
-          .setTranslation(side * (TABLE_WIDTH / 2 + lipHalfW * 0.5), 0.06, -0.15)
+          .setTranslation(side * (TABLE_WIDTH / 2 + lipHalfW * 0.5), 0.07, -0.15)
           .setRotation(deckRot),
       );
       this.world.createCollider(
@@ -136,32 +208,105 @@ export class PhysicsWorld {
       );
     });
 
-    // 3. Rear acrylic backstop wall so nothing drops behind the pusher
+    // 3. Rear retaining backstop wall
     const backBody = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.fixed().setTranslation(0, 2.2, -TABLE_DEPTH / 2 - 0.25),
+      RAPIER.RigidBodyDesc.fixed().setTranslation(0, 2.3, -TABLE_DEPTH / 2 - 0.25),
     );
     this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(TABLE_WIDTH / 2 + 0.6, 3.0, 0.25).setFriction(0.15),
+      RAPIER.ColliderDesc.cuboid(TABLE_WIDTH / 2 + 0.6, 3.2, 0.25).setFriction(0.15),
       backBody,
     );
 
-    // 4. Kinematic reciprocating pusher bar (sinusoidal along Z, tilted with deck)
-    const pusherStartZ = PUSHER_BASE_Z;
-    const pusherStartY = PhysicsWorld.deckYAtZ(pusherStartZ) + PUSHER_HEIGHT / 2 + 0.01;
+    // 4. Lower Reciprocating Pusher Bar (kinematic)
+    const pStartY = this.deckYAtZ(PUSHER_BASE_Z) + PUSHER_HEIGHT / 2 + 0.01;
     this.pusherBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased()
-        .setTranslation(0, pusherStartY, pusherStartZ)
+        .setTranslation(0, pStartY, PUSHER_BASE_Z)
         .setRotation(deckRot),
     );
-    const pusherCol = this.world.createCollider(
+    this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(PUSHER_WIDTH / 2, PUSHER_HEIGHT / 2, PUSHER_DEPTH / 2)
         .setFriction(0.28)
         .setRestitution(0.12),
       this.pusherBody,
     );
-    this.pusherColliderHandle = pusherCol.handle;
 
-    // 5. Kinematic Side Rails (Power-Up 防滑漏挡板) — hidden below deck when inactive, animated upward when active
+    // 5. Machine-specific colliders: M02 Dual-Cascade Upper Deck & Upper Pusher
+    if (cfg.physics.cascade) {
+      const stepH = cfg.physics.cascade.stepDropHeight;
+      const upperTilt = (cfg.physics.cascade.upperTiltDeg * Math.PI) / 180;
+      const upperRot = new RAPIER.Quaternion(
+        Math.sin(upperTilt / 2),
+        0,
+        0,
+        Math.cos(upperTilt / 2),
+      );
+
+      const upperDeckBody = this.world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation(0, stepH - 0.17, -2.25).setRotation(upperRot),
+      );
+      this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid((TABLE_WIDTH - 0.08) / 2, 0.17, UPPER_DECK_DEPTH / 2)
+          .setFriction(0.2)
+          .setRestitution(0.18),
+        upperDeckBody,
+      );
+
+      this.upperPusherBody = this.world.createRigidBody(
+        RAPIER.RigidBodyDesc.kinematicPositionBased()
+          .setTranslation(0, stepH + 0.3, UPPER_PUSHER_BASE_Z)
+          .setRotation(upperRot),
+      );
+      this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid((PUSHER_WIDTH - 0.1) / 2, 0.28, UPPER_PUSHER_DEPTH / 2)
+          .setFriction(0.26)
+          .setRestitution(0.15),
+        this.upperPusherBody,
+      );
+    }
+
+    // 6. Machine-specific colliders: M03 Plinko Pegboard & 7 Elastic Bumpers
+    if (cfg.physics.plinko) {
+      const boardTilt = (cfg.physics.plinko.boardTiltDeg * Math.PI) / 180;
+      const boardRot = new RAPIER.Quaternion(
+        -Math.sin(boardTilt / 2),
+        0,
+        0,
+        Math.cos(boardTilt / 2),
+      );
+      const boardBody = this.world.createRigidBody(
+        RAPIER.RigidBodyDesc.fixed().setTranslation(0, 2.15, -2.45).setRotation(boardRot),
+      );
+      this.world.createCollider(
+        RAPIER.ColliderDesc.cuboid((TABLE_WIDTH - 0.2) / 2, 1.25, 0.09)
+          .setFriction(0.12)
+          .setRestitution(0.35),
+        boardBody,
+      );
+
+      const pegRotAngle = Math.PI / 2 - boardTilt;
+      const pegRot = new RAPIER.Quaternion(
+        Math.sin(pegRotAngle / 2),
+        0,
+        0,
+        Math.cos(pegRotAngle / 2),
+      );
+      const pegs = getPlinkoPegPositions();
+      pegs.forEach((p, idx) => {
+        const pegBody = this.world.createRigidBody(
+          RAPIER.RigidBodyDesc.fixed().setTranslation(p.x, p.y, p.z).setRotation(pegRot),
+        );
+        const col = this.world.createCollider(
+          RAPIER.ColliderDesc.cylinder(0.24, 0.18)
+            .setRestitution(cfg.physics.plinko!.pegRestitution)
+            .setFriction(0.08),
+          pegBody,
+        );
+        this.plinkoPegHandleToIndex.set(col.handle, idx);
+      });
+    }
+
+    // 7. Auto-Raised Fever Guard Rails (kinematic)
     this.leftRailBody = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.kinematicPositionBased()
         .setTranslation(-(TABLE_WIDTH / 2 + 0.06), -1.2, 0)
@@ -184,180 +329,161 @@ export class PhysicsWorld {
   }
 
   public getPusherTransform(): { x: number; y: number; z: number; speedNorm: number } {
+    if (!this.pusherBody) return { x: 0, y: 0, z: PUSHER_BASE_Z, speedNorm: 0 };
     const t = this.pusherBody.translation();
-    const omega = (Math.PI * 2) / Math.max(0.8, this.tuning.pusherPeriod);
-    const speedNorm = Math.abs(Math.cos(this.pusherTime * omega));
-    return { x: t.x, y: t.y, z: t.z, speedNorm };
+    return { x: t.x, y: t.y, z: t.z, speedNorm: Math.abs(Math.cos(this.pusherPhase)) };
+  }
+
+  public getUpperPusherTransform(): { x: number; y: number; z: number } | null {
+    if (!this.upperPusherBody) return null;
+    const t = this.upperPusherBody.translation();
+    return { x: t.x, y: t.y, z: t.z };
   }
 
   public getSideRailLift(): number {
     return this.sideRailLift;
   }
 
-  /**
-   * Spawn a Toy with MANDATORY uniform compound collider (no trimesh):
-   *   Head: Ball(r = 0.37) at local y = 0.64
-   *   Body: Capsule(halfHeight = 0.14, r = 0.26) at local y = 0.26
-   *   Downward-biased Center of Mass at y = 0.22 for adorable roly-poly stability.
-   *   CCD enabled to prevent tunneling.
-   */
-  public spawnToy(
-    toy: ToyConfig,
+  /** Layer 1: Spawn Mergeable Vinyl Chip (low COM rounded puck, CCD enabled) */
+  public spawnChip(
+    colorIndex: number,
+    tier: ChipTier,
     pos: { x: number; y: number; z: number },
-    mergeTier = 0,
-    passiveActive = false,
   ): DynamicEntity {
-    const tierScale = mergeTier === 0 ? 1.0 : mergeTier === 1 ? 1.2 : 1.38;
-    const widthBoost = passiveActive && toy.passiveKey === 'wide_body' ? 1.1 : 1.0;
-    const friction =
-      passiveActive && toy.passiveKey === 'low_friction' ? 0.22 * 0.85 : 0.32;
-    const restitution =
-      passiveActive && toy.passiveKey === 'high_bounce'
-        ? Math.min(0.75, toy.restitution + 0.16)
-        : toy.restitution;
+    const spec = CHIP_TIERS[tier];
+    const h = 0.24 + (tier - 1) * 0.04;
+    const damping = MACHINES_CONFIG[this.machineId].physics.linearDamping;
 
-    const totalMass = toy.mass * (1 + mergeTier * 0.45);
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setCcdEnabled(true)
+        .setLinearDamping(damping + 0.14)
+        .setAngularDamping(1.1),
+    );
 
-    const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(pos.x, pos.y, pos.z)
-      .setCcdEnabled(true)
-      .setLinearDamping(0.28)
-      .setAngularDamping(passiveActive && toy.passiveKey === 'low_com' ? 1.65 : 0.95);
-
-    const body = this.world.createRigidBody(bodyDesc);
-
-    // Head collider: Ball(r = 0.37) at local y = 0.64 (lighter density so COM biases downward)
-    const headCol = this.world.createCollider(
-      RAPIER.ColliderDesc.ball(0.37 * tierScale)
-        .setTranslation(0, 0.64 * tierScale, 0)
-        .setMass(totalMass * 0.22)
-        .setFriction(friction)
-        .setRestitution(restitution)
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.cylinder(h / 2, spec.radius)
+        .setMass(spec.mass)
+        .setFriction(DECK_BALANCE.chipFriction)
+        .setRestitution(DECK_BALANCE.chipRestitution)
         .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       body,
     );
 
-    // Body collider: Capsule(halfHeight = 0.14, r = 0.26) at local y = 0.26 (heavier lower weight)
-    const bodyCol = this.world.createCollider(
-      RAPIER.ColliderDesc.capsule(0.14 * tierScale, 0.26 * tierScale * widthBoost)
-        .setTranslation(0, 0.26 * tierScale, 0)
-        .setMass(totalMass * 0.78)
-        .setFriction(friction)
-        .setRestitution(restitution)
-        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
-      body,
-    );
-
-    // Explicit downward COM bias toward y = 0.22 (even lower for S01-05 low_com passive)
-    const comY = (passiveActive && toy.passiveKey === 'low_com' ? 0.16 : 0.22) * tierScale;
+    // Bias center of mass slightly downward so chips slide & stack without flipping erratically
     body.setAdditionalMassProperties(
-      totalMass * 0.35,
-      { x: 0, y: comY, z: 0 },
-      { x: 0.14 * tierScale, y: 0.12 * tierScale, z: 0.14 * tierScale },
+      spec.mass * 0.25,
+      { x: 0, y: -h * 0.22, z: 0 },
+      { x: 0.12, y: 0.1, z: 0.12 },
       { x: 0, y: 0, z: 0, w: 1 },
       true,
     );
 
     const entity: DynamicEntity = {
       id: this.nextEntityId++,
-      kind: 'toy',
+      kind: 'chip',
       body,
-      colliderHandles: [headCol.handle, bodyCol.handle],
-      toyId: toy.id,
-      mergeTier,
-      passiveActive,
-      mass: totalMass,
+      colliderHandles: [col.handle],
+      colorIndex,
+      chipTier: tier,
+      mass: spec.mass,
       spawnedAt: performance.now(),
     };
-
     this.registerEntity(entity);
     return entity;
   }
 
-  public spawnBlindBox(
+  /** Layer 2: Heavy Boss Physical Blind Box (mass 2.8, friction 0.34, 1.35x size) */
+  public spawnHeavyBlindBox(pos: { x: number; y: number; z: number }): DynamicEntity {
+    const sc = DECK_BALANCE.heavyBox.scaleMultiplier;
+    const damping = MACHINES_CONFIG[this.machineId].physics.linearDamping;
+
+    const body = this.world.createRigidBody(
+      RAPIER.RigidBodyDesc.dynamic()
+        .setTranslation(pos.x, pos.y, pos.z)
+        .setCcdEnabled(true)
+        .setLinearDamping(damping + 0.22)
+        .setAngularDamping(0.95),
+    );
+
+    const col = this.world.createCollider(
+      RAPIER.ColliderDesc.cuboid(0.38 * sc, 0.44 * sc, 0.38 * sc)
+        .setMass(DECK_BALANCE.heavyBox.mass)
+        .setFriction(DECK_BALANCE.heavyBox.friction)
+        .setRestitution(0.12)
+        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
+      body,
+    );
+
+    const entity: DynamicEntity = {
+      id: this.nextEntityId++,
+      kind: 'heavy_box',
+      body,
+      colliderHandles: [col.handle],
+      mass: DECK_BALANCE.heavyBox.mass,
+      spawnedAt: performance.now(),
+    };
+    this.registerEntity(entity);
+    return entity;
+  }
+
+  /** Layer 3: Visit Event Block / Shield Token / Gold Brick / Fever Bean */
+  public spawnSpecialBlock(
+    kind: 'event_block' | 'shield_token' | 'gold_brick' | 'fever_bean',
     pos: { x: number; y: number; z: number },
-    isGolden = false,
+    forcedEvent?: 'graffiti' | 'sweep',
   ): DynamicEntity {
+    const damping = MACHINES_CONFIG[this.machineId].physics.linearDamping;
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y, pos.z)
         .setCcdEnabled(true)
-        .setLinearDamping(0.24)
-        .setAngularDamping(0.65),
+        .setLinearDamping(damping + 0.16)
+        .setAngularDamping(0.85),
     );
 
-    const col = this.world.createCollider(
-      RAPIER.ColliderDesc.cuboid(0.38, 0.44, 0.38)
-        .setMass(isGolden ? 1.15 : 0.92)
+    let desc: RAPIER.ColliderDesc;
+    let mass = 1.2;
+
+    if (kind === 'event_block') {
+      mass = 1.5;
+      desc = RAPIER.ColliderDesc.cuboid(0.36, 0.36, 0.36)
+        .setMass(mass)
         .setFriction(0.26)
-        .setRestitution(0.15)
-        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
-      body,
-    );
-
-    const entity: DynamicEntity = {
-      id: this.nextEntityId++,
-      kind: isGolden ? 'golden_box' : 'box',
-      body,
-      colliderHandles: [col.handle],
-      mass: isGolden ? 1.15 : 0.92,
-      spawnedAt: performance.now(),
-    };
-    this.registerEntity(entity);
-    return entity;
-  }
-
-  public spawnCoin(pos: { x: number; y: number; z: number }): DynamicEntity {
-    const body = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic()
-        .setTranslation(pos.x, pos.y, pos.z)
-        .setCcdEnabled(true)
-        .setLinearDamping(0.22)
-        .setAngularDamping(0.55),
-    );
-
-    const col = this.world.createCollider(
-      RAPIER.ColliderDesc.cylinder(0.045, 0.28)
-        .setMass(0.45)
+        .setRestitution(0.2);
+    } else if (kind === 'shield_token') {
+      mass = 1.2;
+      desc = RAPIER.ColliderDesc.cylinder(0.14, 0.38)
+        .setMass(mass)
         .setFriction(0.24)
-        .setRestitution(0.3),
-      body,
-    );
-
-    const entity: DynamicEntity = {
-      id: this.nextEntityId++,
-      kind: 'coin',
-      body,
-      colliderHandles: [col.handle],
-      mass: 0.45,
-      spawnedAt: performance.now(),
-    };
-    this.registerEntity(entity);
-    return entity;
-  }
-
-  public spawnRaidBomb(pos: { x: number; y: number; z: number }): DynamicEntity {
-    const body = this.world.createRigidBody(
-      RAPIER.RigidBodyDesc.dynamic()
-        .setTranslation(pos.x, pos.y, pos.z)
-        .setCcdEnabled(true),
-    );
+        .setRestitution(0.24);
+    } else if (kind === 'gold_brick') {
+      mass = 1.8;
+      desc = RAPIER.ColliderDesc.cuboid(0.43, 0.17, 0.24)
+        .setMass(mass)
+        .setFriction(0.28)
+        .setRestitution(0.16);
+    } else {
+      mass = 0.5;
+      desc = RAPIER.ColliderDesc.cylinder(0.05, 0.24)
+        .setMass(mass)
+        .setFriction(0.22)
+        .setRestitution(0.28);
+    }
 
     const col = this.world.createCollider(
-      RAPIER.ColliderDesc.ball(0.46)
-        .setMass(2.4)
-        .setFriction(0.3)
-        .setRestitution(0.25)
-        .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
+      desc.setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       body,
     );
 
     const entity: DynamicEntity = {
       id: this.nextEntityId++,
-      kind: 'bomb',
+      kind,
       body,
       colliderHandles: [col.handle],
-      mass: 2.4,
+      forcedEvent,
+      mass,
       spawnedAt: performance.now(),
     };
     this.registerEntity(entity);
@@ -372,6 +498,7 @@ export class PhysicsWorld {
   }
 
   public removeEntity(entityId: number): void {
+    if (!this.initialized || this.disposed) return;
     const entity = this.entities.get(entityId);
     if (!entity) return;
     for (const h of entity.colliderHandles) {
@@ -385,17 +512,17 @@ export class PhysicsWorld {
     return this.entities.values();
   }
 
-  /**
-   * Radial Physics Shockwave: applies upward + forward (+Z) impulse to all dynamic
-   * bodies within radius (default 2.6, modified by toy passives).
-   */
+  /** Radial Physics Shockwave (scaled by machine shockwaveLiftMult & override) */
   public applyShockwave(
     origin: { x: number; y: number; z: number },
-    radius = this.tuning.shockwaveRadius,
-    strength = this.tuning.shockwaveForce,
-    forwardBias = 0.92,
-  ): number {
-    let affected = 0;
+    radius: number,
+    impulse: number,
+    forwardBias = 0.95,
+  ): void {
+    if (!this.initialized || this.disposed) return;
+    const liftMult = MACHINES_CONFIG[this.machineId].physics.shockwaveLiftMult;
+    const strength = impulse * this.override.shockwaveForceMult;
+
     for (const entity of this.entities.values()) {
       const p = entity.body.translation();
       const dx = p.x - origin.x;
@@ -404,83 +531,96 @@ export class PhysicsWorld {
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (dist > radius) continue;
 
-      const falloff = 1 - (dist / radius) * 0.65;
+      const falloff = 1 - (dist / radius) * 0.6;
       const invDist = dist > 0.001 ? 1 / dist : 0;
 
-      const ix = dx * invDist * strength * 0.45 * falloff;
-      const iy = strength * 0.48 * falloff;
-      const iz = (dz * invDist * 0.55 + forwardBias) * strength * falloff;
+      // Heavy boxes get slightly extra forward push so shockwaves feel impactful on Boss targets
+      const boxBonus = entity.kind === 'heavy_box' ? 1.25 : 1.0;
+
+      const ix = dx * invDist * strength * 0.42 * falloff;
+      const iy = strength * 0.42 * liftMult * falloff;
+      const iz = (dz * invDist * 0.5 + forwardBias) * strength * falloff * boxBonus;
 
       entity.body.applyImpulse({ x: ix, y: iy, z: iz }, true);
-      entity.body.applyTorqueImpulse(
-        { x: (Math.random() - 0.5) * 0.6, y: 0, z: (Math.random() - 0.5) * 0.6 },
-        true,
-      );
-      affected++;
     }
-    return affected;
   }
 
-  /** Pull nearby energy coins forward toward drop-off (S01-12 coin_magnet passive) */
-  public attractCoinsNear(origin: { x: number; y: number; z: number }, radius = 2.5): void {
+  /** Gentle forward nudge used solely by FTUE fallback drop #3 if player aimed way off */
+  public nudgeHeavyBoxesForward(impulseZ = 6.5): void {
     for (const entity of this.entities.values()) {
-      if (entity.kind !== 'coin') continue;
-      const p = entity.body.translation();
-      const dx = p.x - origin.x;
-      const dz = p.z - origin.z;
-      if (dx * dx + dz * dz <= radius * radius) {
-        entity.body.applyImpulse({ x: 0, y: 0.45, z: 2.2 }, true);
+      if (entity.kind === 'heavy_box') {
+        entity.body.applyImpulse({ x: 0, y: 1.4, z: impulseZ }, true);
+      }
+    }
+  }
+
+  public nudgeGoldBricksForward(impulseZ = 5.5): void {
+    for (const entity of this.entities.values()) {
+      if (entity.kind === 'gold_brick') {
+        entity.body.applyImpulse({ x: 0, y: 1.0, z: impulseZ }, true);
       }
     }
   }
 
   public step(
     dt: number,
-    sideRailsActive: boolean,
+    feverActive: boolean,
   ): {
     entityPairs: CollisionPairEvent[];
     surfaceHits: SurfaceHitEvent[];
   } {
-    const clampedDt = Math.min(dt, 1 / 30);
-
-    // 1. Update kinematic sinusoidal pusher
-    this.pusherTime += clampedDt;
-    const omega = (Math.PI * 2) / Math.max(0.8, this.tuning.pusherPeriod);
-    const zOffset = Math.sin(this.pusherTime * omega) * this.tuning.pusherAmplitude;
-    const nextZ = PUSHER_BASE_Z + zOffset;
-    const nextY = PhysicsWorld.deckYAtZ(nextZ) + PUSHER_HEIGHT / 2 + 0.01;
-    this.pusherBody.setNextKinematicTranslation({ x: 0, y: nextY, z: nextZ });
-
-    // 2. Smoothly animate Side Rails up/down
-    const targetLift = sideRailsActive ? 1 : 0;
-    this.sideRailLift += (targetLift - this.sideRailLift) * Math.min(1, clampedDt * 8);
-    const railY = -1.15 + this.sideRailLift * 1.72;
-    this.leftRailBody.setNextKinematicTranslation({ x: -(TABLE_WIDTH / 2 + 0.06), y: railY, z: 0 });
-    this.rightRailBody.setNextKinematicTranslation({ x: TABLE_WIDTH / 2 + 0.06, y: railY, z: 0 });
-
-    // 3. Step Rapier world
     if (!this.initialized || this.disposed) {
       return { entityPairs: [], surfaceHits: [] };
     }
+    const clampedDt = Math.min(dt, 1 / 30);
+    const cfg = MACHINES_CONFIG[this.machineId].physics;
+
+    const speedMult =
+      (feverActive ? DECK_BALANCE.fever.pusherSpeedMult : 1.0) *
+      (this.ddaActive ? DECK_BALANCE.heavyBox.ddaPusherBoost : 1.0);
+
+    // 1. Update lower kinematic pusher
+    const period = Math.max(0.8, cfg.pusherPeriodSec * this.override.pusherPeriodMult);
+    this.pusherPhase += ((Math.PI * 2) / period) * speedMult * clampedDt;
+    const amp = cfg.pusherAmplitude * this.override.pusherAmplitudeMult;
+    const nextZ = PUSHER_BASE_Z + Math.sin(this.pusherPhase) * amp;
+    const nextY = this.deckYAtZ(nextZ) + PUSHER_HEIGHT / 2 + 0.01;
+    this.pusherBody?.setNextKinematicTranslation({ x: 0, y: nextY, z: nextZ });
+
+    // 2. Update M02 upper cascade pusher (out of phase)
+    if (cfg.cascade && this.upperPusherBody) {
+      const upPeriod = Math.max(0.8, cfg.cascade.upperPeriodSec * this.override.pusherPeriodMult);
+      this.upperPusherPhase += ((Math.PI * 2) / upPeriod) * speedMult * clampedDt;
+      const upZ = UPPER_PUSHER_BASE_Z + Math.sin(this.upperPusherPhase) * cfg.cascade.upperAmplitude;
+      const upTilt = (cfg.cascade.upperTiltDeg * Math.PI) / 180;
+      const upY = cfg.cascade.stepDropHeight + 0.3 - Math.sin(upTilt) * (upZ + 2.25);
+      this.upperPusherBody.setNextKinematicTranslation({ x: 0, y: upY, z: upZ });
+    }
+
+    // 3. Auto-raise glowing guard rails during Fever Mode
+    const targetLift = feverActive ? 1 : 0;
+    this.sideRailLift += (targetLift - this.sideRailLift) * Math.min(1, clampedDt * 8);
+    const railY = -1.15 + this.sideRailLift * 1.72;
+    this.leftRailBody?.setNextKinematicTranslation({ x: -(TABLE_WIDTH / 2 + 0.06), y: railY, z: 0 });
+    this.rightRailBody?.setNextKinematicTranslation({ x: TABLE_WIDTH / 2 + 0.06, y: railY, z: 0 });
+
+    // 4. Step Rapier world
     this.world.timestep = clampedDt;
     this.world.step(this.eventQueue);
 
-    // 4. Drain collision events WITHOUT calling any WASM body methods inside the callback
-    //    (prevents wasm-bindgen recursive borrow / unsafe aliasing errors)
-    const rawStartedPairs: Array<[number, number]> = [];
-    this.eventQueue.drainCollisionEvents((handle1, handle2, started) => {
-      if (started) {
-        rawStartedPairs.push([handle1, handle2]);
-      }
+    // 5. Drain collision handles WITHOUT calling WASM methods inside callback
+    const rawStarted: Array<[number, number]> = [];
+    this.eventQueue.drainCollisionEvents((h1, h2, started) => {
+      if (started) rawStarted.push([h1, h2]);
     });
 
     const entityPairs: CollisionPairEvent[] = [];
     const surfaceHits: SurfaceHitEvent[] = [];
 
-    for (let i = 0; i < rawStartedPairs.length; i++) {
-      const [handle1, handle2] = rawStartedPairs[i];
-      const entA = this.colliderToEntity.get(handle1);
-      const entB = this.colliderToEntity.get(handle2);
+    for (let i = 0; i < rawStarted.length; i++) {
+      const [h1, h2] = rawStarted[i];
+      const entA = this.colliderToEntity.get(h1);
+      const entB = this.colliderToEntity.get(h2);
 
       if (entA && entB && entA.id !== entB.id) {
         const vA = entA.body.linvel();
@@ -489,14 +629,11 @@ export class PhysicsWorld {
         entityPairs.push({ entityA: entA, entityB: entB, relSpeed });
       } else if (entA || entB) {
         const ent = (entA ?? entB)!;
-        const otherHandle = entA ? handle2 : handle1;
+        const otherHandle = entA ? h2 : h1;
         const v = ent.body.linvel();
         const speed = Math.hypot(v.x, v.y, v.z);
-        surfaceHits.push({
-          entity: ent,
-          speed,
-          hitPusher: otherHandle === this.pusherColliderHandle,
-        });
+        const pegIdx = this.plinkoPegHandleToIndex.get(otherHandle) ?? -1;
+        surfaceHits.push({ entity: ent, speed, hitPlinkoPegIndex: pegIdx });
       }
     }
 
@@ -514,23 +651,7 @@ export class PhysicsWorld {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    if (!this.initialized) return;
     this.initialized = false;
-    const ids = Array.from(this.entities.keys());
-    for (const id of ids) {
-      const entity = this.entities.get(id);
-      if (entity) {
-        for (const h of entity.colliderHandles) {
-          this.colliderToEntity.delete(h);
-        }
-        this.entities.delete(id);
-      }
-    }
-    try {
-      this.eventQueue?.free();
-      this.world?.free();
-    } catch {
-      // Ignore double-free during hot reload
-    }
+    this.destroyWorldOnly();
   }
 }

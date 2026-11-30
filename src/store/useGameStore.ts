@@ -1,13 +1,32 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import {
-  MAX_STAR_LEVEL,
-  OVERFLOW_PAINT_COINS,
+  DECK_BALANCE,
+  ECONOMY_AND_COLLECTION,
+  GACHA_PITY_BALANCE,
+  MACHINE_ORDER,
+  MACHINES_CONFIG,
+  PART_ORDER,
+  getPartCleanupCost,
+  type ChipTier,
+  type MachineId,
+  type PartKey,
+} from '../data/balance';
+import {
+  FTUE_DROP_OVERRIDES,
+  type FtueStepId,
+} from '../data/ftueScript';
+import {
+  getShopkeeperById,
+  pickRandomShopkeeper,
+  type AIShopkeeper,
+} from '../data/aiShopkeepers';
+import {
+  COSMETIC_VARIANT_META,
+  COSMETIC_VARIANT_ORDER,
   SERIES_01_TOYS,
-  SHOWCASE_THEMES,
-  STAR_UP_COSTS,
-  XRAY_CARD_COST,
   getToyById,
+  type CosmeticVariant,
   type Rarity,
   type ShowcaseThemeId,
 } from '../data/series01';
@@ -18,23 +37,55 @@ import {
 
 export interface InventoryEntry {
   toyId: string;
-  count: number; // total ever obtained
-  spares: number; // unused duplicate copies available for star-up or trade
-  level: number; // 1..5 (Lv.3 unlocks physical passive)
+  count: number;
+  spares: number; // duplicates available for 1:1 Swap OR Cosmetic Custom Paint
+  variant: CosmeticVariant; // pure visual flex in 3D Showcase
+  holoSerial?: string; // e.g. "#042" when upgraded to holo
+  tradable: boolean;
   firstObtainedAt: number;
+}
+
+export interface QueuedChip {
+  colorIndex: number; // 0..3
+  tier: 1 | 2;
 }
 
 export interface PendingBox {
   uid: string;
   type: 'normal' | 'golden' | 'ssr_bonus';
   preRolledToyId?: string;
+  guaranteedMinRarity?: 'R' | 'SR';
   luckBoost?: number;
 }
 
-export interface GoldenBoxState {
+export interface GraffitiMark {
+  by: string;
+  color: string;
+  sticker: string;
+  at: number;
+}
+
+export interface MachineProgress {
+  parts: Record<PartKey, number>; // 0..3
+  graffiti: Record<PartKey, GraffitiMark | null>;
+  completed: boolean;
+  completionRewardClaimed: boolean;
+}
+
+export interface ActiveSocialEvent {
+  uid: string;
+  type: 'graffiti' | 'sweep';
+  target: AIShopkeeper;
+  multiplierSnapshot: 1 | 2 | 3;
+  forcedUnshielded?: boolean;
+  scriptedSweep?: boolean;
+}
+
+export interface SocialLogEntry {
   id: string;
-  luckBoost: number; // 0..100 (+25% per friend shake)
-  helpers: string[];
+  text: string;
+  at: number;
+  actorId?: string;
 }
 
 export interface ToastMessage {
@@ -43,147 +94,182 @@ export interface ToastMessage {
   tone?: 'info' | 'gold' | 'pink' | 'mint';
 }
 
-export interface PhysicsTuning {
-  pusherAmplitude: number;
-  pusherPeriod: number;
-  deckFriction: number;
-  shockwaveForce: number;
-  shockwaveRadius: number;
+export interface PhysicsTuningOverride {
+  pusherAmplitudeMult: number;
+  pusherPeriodMult: number;
+  deckFrictionMult: number;
+  shockwaveForceMult: number;
 }
 
-interface PersistedState {
-  tokens: number;
+interface PersistedV2State {
+  // Strict Dual-Currency (Scheme A)
+  tokens: number; // Drop Tokens (Scarce Stamina)
   lastTokenRegenAt: number;
-  dailyAdDate: string;
+  multiplier: 1 | 2 | 3;
+  buildCoins: number; // Abundant Soft Currency
+
+  // Daily External Supply Caps
+  dailyDate: string;
   dailyAdClaims: number;
-  shareBonusClaimedToday: boolean;
-  paintCoins: number;
-  xrayCards: number;
+  dailySocialClaims: number;
+
+  // Shields (Acrylic Dust Cover, max 3)
+  shields: number;
+
+  // Chip Drop Queue
+  currentChip: QueuedChip;
+  nextChip: QueuedChip;
+
+  // 4-Machine Progression
+  activeMachineId: MachineId;
+  unlockedMachines: MachineId[];
+  machines: Record<MachineId, MachineProgress>;
+  astroHoloSkinUnlocked: boolean;
+
+  // Zero-Stat Blind-Box Collection & Pity
   inventory: Record<string, InventoryEntry>;
-  equippedToyId: string;
+  claimedMilestones: string[];
   totalPulls: number;
   pitySSR: number;
   pityUR: number;
   pendingBoxes: PendingBox[];
-  goldenBox: GoldenBoxState | null;
+
+  // Social Group Case & Logs
   groupCase: GroupCasePayload;
   groupCaseFreeOpensLeft: number;
   groupCaseBonusClaimed: boolean;
+  socialLog: SocialLogEntry[];
+
+  // Showcase Theme
   showcaseTheme: ShowcaseThemeId;
   unlockedThemes: ShowcaseThemeId[];
-  totalBoxesDropped: number;
+
+  // FTUE & DDA Tracking
+  ftueStep: FtueStepId;
+  totalDrops: number;
   totalMerges: number;
-  ftueCompleted: boolean;
+  totalBoxesCollected: number;
+  dropsSinceLastBox: number;
   soundMuted: boolean;
-  consecutiveDryDrops: number;
 }
 
-export interface GameState extends PersistedState {
+export interface GameState extends PersistedV2State {
   // Transient runtime state
   combo: number;
   fever: number; // 0..100
-  sideRailsUntil: number;
+  feverUntil: number;
   activeUnbox: PendingBox | null;
-  activeModal: 'none' | 'showcase' | 'social';
+  activeSocialEvent: ActiveSocialEvent | null;
+  activeModal: 'none' | 'showcase' | 'builder' | 'social';
+  machineCompletedBanner: { machineId: MachineId; nextMachineId?: MachineId } | null;
+  ftueSessionEndOpen: boolean;
   toasts: ToastMessage[];
-  physicsTuning: PhysicsTuning;
   ddaActive: boolean;
+  physicsOverride: PhysicsTuningOverride;
+  upgradeFxSignal: { part: PartKey; level: number; at: number } | null;
 
-  // Actions
+  // Currency & Drop Actions
   tickTokenRegen: () => void;
-  consumeToken: () => boolean;
-  refundToken: (amount?: number) => void;
-  addPaintCoins: (amount: number) => void;
-  recordDropAttempt: () => void;
-  enqueueBox: (type: PendingBox['type'], preRolledToyId?: string, luckBoost?: number) => void;
+  cycleMultiplier: () => void;
+  setMultiplier: (m: 1 | 2 | 3) => void;
+  consumeDropTokens: () => { ok: boolean; spent: number; dropNumber: number; chip: QueuedChip };
+  grantTokens: (amount: number, reason?: string) => void;
+  addBuildCoins: (amount: number) => void;
+  addShield: (amount?: number) => { added: boolean; overflowCoins: number };
+  consumeShield: () => boolean;
+  addFever: (points: number) => { triggeredFever: boolean };
+  setCombo: (combo: number) => void;
+  recordMerge: () => void;
+
+  // Box & Gacha Actions
+  collectHeavyBox: (type?: PendingBox['type'], preRolledToyId?: string, minRarity?: 'R' | 'SR') => void;
   openNextPendingBox: () => void;
   openSpecificBox: (box: PendingBox) => void;
   closeUnbox: () => void;
-  rollBlindBox: (options?: { forceRarity?: Rarity; luckBoost?: number; forceToyId?: string }) => {
-    toyId: string;
-    isNew: boolean;
-    rarity: Rarity;
-  };
+  rollBlindBox: (options?: {
+    forceRarity?: Rarity;
+    forceToyId?: string;
+    guaranteedMinRarity?: 'R' | 'SR';
+  }) => { toyId: string; isNew: boolean; rarity: Rarity };
   commitUnboxedToy: (toyId: string) => {
     isNew: boolean;
-    overflowCoins: number;
-    newLevel: number;
+    newMilestones: string[];
   };
-  starUpToy: (toyId: string) => { success: boolean; unlockedPassive: boolean; newLevel: number };
-  equipToy: (toyId: string) => void;
-  buyXrayCard: () => boolean;
-  consumeXrayCard: () => boolean;
-  unlockTheme: (theme: ShowcaseThemeId) => boolean;
-  selectTheme: (theme: ShowcaseThemeId) => void;
-  activateSideRails: (durationSec?: number) => void;
-  claimAdTokens: () => boolean;
-  claimShareBonus: () => boolean;
-  setComboAndFever: (combo: number, feverDelta: number) => void;
-  recordMerge: () => void;
-  setActiveModal: (modal: 'none' | 'showcase' | 'social') => void;
-  toggleMute: () => void;
-  pushToast: (text: string, tone?: ToastMessage['tone']) => void;
-  dismissToast: (id: string) => void;
-  setPhysicsTuning: (patch: Partial<PhysicsTuning>) => void;
 
-  // Group Case & Borrow Luck
+  // Cosmetic Variant & Swap Actions (Zero Stats!)
+  upgradeCosmeticVariant: (toyId: string) => { success: boolean; variant?: CosmeticVariant; serial?: string };
+  toggleToyTradable: (toyId: string) => void;
+  selectTheme: (theme: ShowcaseThemeId) => void;
+
+  // Machine Upgrade & Graffiti Actions
+  switchMachine: (id: MachineId) => void;
+  upgradeMachinePart: (part: PartKey) => {
+    success: boolean;
+    newLevel: number;
+    machineCompleted: boolean;
+    nextMachineId?: MachineId;
+  };
+  cleanPartGraffiti: (part: PartKey) => boolean;
+  applyIncomingFriendPrank: (shopkeeper?: AIShopkeeper) => { blockedByShield: boolean; part?: PartKey; actor: AIShopkeeper };
+  dismissMachineCompletedBanner: () => void;
+
+  // Social Event Actions
+  triggerSocialEvent: (forcedType?: 'graffiti' | 'sweep', forcedShopkeeperId?: string, scripted?: boolean) => void;
+  closeSocialEvent: () => void;
+  appendSocialLog: (text: string, actorId?: string) => void;
+
+  // External Supply (PlatformAdapter)
+  claimAdTokens: () => boolean;
+  claimSocialShareTokens: () => boolean;
+
+  // Group Case Actions
   resetGroupCase: () => void;
   openGroupCaseSlot: (slotIndex: number, openerName?: string, isFriend?: boolean) => string | null;
   simulateFriendCaseOpen: () => { slotIndex: number; toyId: string } | null;
   claimGroupCaseBonus: () => boolean;
-  addBorrowLuckHelper: (helperName: string) => void;
-  openGoldenBoxNow: () => void;
 
-  // Helpers
-  isPassiveUnlocked: (toyId: string) => boolean;
-  getUniqueOwnedCount: () => number;
+  // FTUE & UI Helpers
+  advanceFtueStep: (step: FtueStepId) => void;
+  dismissFtueSessionEnd: () => void;
+  setActiveModal: (modal: GameState['activeModal']) => void;
+  toggleMute: () => void;
+  pushToast: (text: string, tone?: ToastMessage['tone']) => void;
+  dismissToast: (id: string) => void;
+  setPhysicsOverride: (patch: Partial<PhysicsTuningOverride>) => void;
+  getEraScale: () => number;
   resetSave: () => void;
 }
 
-const TOKEN_REGEN_MS = 120_000;
-const TOKEN_CAP = 30;
+const TOKEN_REGEN_MS = ECONOMY_AND_COLLECTION.tokens.regenIntervalSec * 1000;
+const TOKEN_CAP = ECONOMY_AND_COLLECTION.tokens.regenCap;
 
 function todayKey(): string {
   const d = new Date();
   return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
 }
 
-function createInitialPersistedState(): PersistedState {
+function emptyMachineProgress(): MachineProgress {
   return {
-    tokens: 30,
-    lastTokenRegenAt: Date.now(),
-    dailyAdDate: todayKey(),
-    dailyAdClaims: 0,
-    shareBonusClaimedToday: false,
-    paintCoins: 20,
-    xrayCards: 1,
-    inventory: {},
-    equippedToyId: 'S01-01',
-    totalPulls: 0,
-    pitySSR: 0,
-    pityUR: 0,
-    pendingBoxes: [],
-    goldenBox: null,
-    groupCase: generateFreshGroupCase('我'),
-    groupCaseFreeOpensLeft: 2,
-    groupCaseBonusClaimed: false,
-    showcaseTheme: 'cream',
-    unlockedThemes: ['cream'],
-    totalBoxesDropped: 0,
-    totalMerges: 0,
-    ftueCompleted: false,
-    soundMuted: false,
-    consecutiveDryDrops: 0,
+    parts: { pusherBar: 0, sideRails: 0, dropRail: 0, backWall: 0, topSign: 0 },
+    graffiti: { pusherBar: null, sideRails: null, dropRail: null, backWall: null, topSign: null },
+    completed: false,
+    completionRewardClaimed: false,
   };
 }
 
-export const DEFAULT_PHYSICS_TUNING: PhysicsTuning = {
-  pusherAmplitude: 1.45,
-  pusherPeriod: 2.8,
-  deckFriction: 0.22,
-  shockwaveForce: 6.4,
-  shockwaveRadius: 2.6,
-};
+function rollRandomChip(): QueuedChip {
+  const colorIndex = Math.floor(Math.random() * 4);
+  const tier: 1 | 2 = Math.random() < DECK_BALANCE.queueLv2Chance ? 2 : 1;
+  return { colorIndex, tier };
+}
+
+function getScriptedOrRandomChip(dropNumber: number): QueuedChip {
+  const scripted = FTUE_DROP_OVERRIDES.scriptedQueue[dropNumber];
+  if (scripted) {
+    return { colorIndex: scripted.colorIndex, tier: scripted.tier };
+  }
+  return rollRandomChip();
+}
 
 function weightedPick<T>(items: Array<{ item: T; weight: number }>): T {
   const total = items.reduce((acc, x) => acc + Math.max(0.0001, x.weight), 0);
@@ -195,95 +281,318 @@ function weightedPick<T>(items: Array<{ item: T; weight: number }>): T {
   return items[items.length - 1].item;
 }
 
+/**
+ * Safe Save Migration from V1 (`popdrop_save_v1`) -> V2 (`popdrop_save_v2`):
+ * Preserves owned toy IDs cleanly while initializing fresh V2 dual-currency & machine progression.
+ */
+function readMigratedV1Inventory(): Record<string, InventoryEntry> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const existingV2 = localStorage.getItem('popdrop_save_v2');
+    if (existingV2) return {};
+    const rawV1 = localStorage.getItem('popdrop_save_v1');
+    if (!rawV1) return {};
+    const parsed = JSON.parse(rawV1) as {
+      state?: { inventory?: Record<string, { toyId?: string; count?: number; spares?: number; firstObtainedAt?: number }> };
+    };
+    const v1Inv = parsed?.state?.inventory;
+    if (!v1Inv || typeof v1Inv !== 'object') return {};
+
+    const migrated: Record<string, InventoryEntry> = {};
+    for (const [id, entry] of Object.entries(v1Inv)) {
+      if (!SERIES_01_TOYS.some((t) => t.id === id)) continue;
+      migrated[id] = {
+        toyId: id,
+        count: Math.max(1, entry?.count ?? 1),
+        spares: Math.max(0, entry?.spares ?? 0),
+        variant: 'standard',
+        tradable: (entry?.spares ?? 0) > 0,
+        firstObtainedAt: entry?.firstObtainedAt ?? Date.now(),
+      };
+    }
+    return migrated;
+  } catch {
+    return {};
+  }
+}
+
+function createInitialV2State(migrateV1 = true): PersistedV2State {
+  const migratedInv = migrateV1 ? readMigratedV1Inventory() : {};
+  return {
+    tokens: ECONOMY_AND_COLLECTION.tokens.initial,
+    lastTokenRegenAt: Date.now(),
+    multiplier: 1,
+    buildCoins: 0,
+
+    dailyDate: todayKey(),
+    dailyAdClaims: 0,
+    dailySocialClaims: 0,
+
+    shields: 0,
+
+    currentChip: getScriptedOrRandomChip(1),
+    nextChip: getScriptedOrRandomChip(2),
+
+    activeMachineId: 'M01',
+    unlockedMachines: ['M01'],
+    machines: {
+      M01: emptyMachineProgress(),
+      M02: emptyMachineProgress(),
+      M03: emptyMachineProgress(),
+      M04: emptyMachineProgress(),
+    },
+    astroHoloSkinUnlocked: false,
+
+    inventory: migratedInv,
+    claimedMilestones: [],
+    totalPulls: 0,
+    pitySSR: 0,
+    pityUR: 0,
+    pendingBoxes: [],
+
+    groupCase: generateFreshGroupCase('我'),
+    groupCaseFreeOpensLeft: 2,
+    groupCaseBonusClaimed: false,
+    socialLog: [],
+
+    showcaseTheme: 'cream',
+    unlockedThemes: ['cream'],
+
+    ftueStep: 'FTUE_00_AIM_FIRST_DROP',
+    totalDrops: 0,
+    totalMerges: 0,
+    totalBoxesCollected: 0,
+    dropsSinceLastBox: 0,
+    soundMuted: false,
+  };
+}
+
+export const DEFAULT_PHYSICS_OVERRIDE: PhysicsTuningOverride = {
+  pusherAmplitudeMult: 1.0,
+  pusherPeriodMult: 1.0,
+  deckFrictionMult: 1.0,
+  shockwaveForceMult: 1.0,
+};
+
+function clampMultiplierForTokens(desired: 1 | 2 | 3, tokens: number): 1 | 2 | 3 {
+  const th = ECONOMY_AND_COLLECTION.tokens.multiplierUnlockThreshold;
+  if (desired === 3 && tokens >= th[3]) return 3;
+  if (desired >= 2 && tokens >= th[2]) return 2;
+  return 1;
+}
+
 export const useGameStore = create<GameState>()(
   persist(
     (set, get) => ({
-      ...createInitialPersistedState(),
+      ...createInitialV2State(true),
 
       combo: 0,
       fever: 0,
-      sideRailsUntil: 0,
+      feverUntil: 0,
       activeUnbox: null,
+      activeSocialEvent: null,
       activeModal: 'none',
+      machineCompletedBanner: null,
+      ftueSessionEndOpen: false,
       toasts: [],
-      physicsTuning: { ...DEFAULT_PHYSICS_TUNING },
       ddaActive: false,
+      physicsOverride: { ...DEFAULT_PHYSICS_OVERRIDE },
+      upgradeFxSignal: null,
 
       tickTokenRegen: () => {
-        const state = get();
+        const s = get();
         const now = Date.now();
-        // Daily reset check
         const tKey = todayKey();
-        if (state.dailyAdDate !== tKey) {
-          set({ dailyAdDate: tKey, dailyAdClaims: 0, shareBonusClaimedToday: false });
+        if (s.dailyDate !== tKey) {
+          set({ dailyDate: tKey, dailyAdClaims: 0, dailySocialClaims: 0 });
         }
-        if (state.tokens >= TOKEN_CAP) {
-          if (now - state.lastTokenRegenAt > TOKEN_REGEN_MS) {
+        if (s.tokens >= TOKEN_CAP) {
+          if (now - s.lastTokenRegenAt > TOKEN_REGEN_MS) {
             set({ lastTokenRegenAt: now });
           }
           return;
         }
-        const elapsed = now - state.lastTokenRegenAt;
+        const elapsed = now - s.lastTokenRegenAt;
         if (elapsed >= TOKEN_REGEN_MS) {
           const gained = Math.floor(elapsed / TOKEN_REGEN_MS);
-          const nextTokens = Math.min(TOKEN_CAP, state.tokens + gained);
+          const nextTokens = Math.min(TOKEN_CAP, s.tokens + gained);
           set({
             tokens: nextTokens,
             lastTokenRegenAt:
-              nextTokens >= TOKEN_CAP ? now : state.lastTokenRegenAt + gained * TOKEN_REGEN_MS,
+              nextTokens >= TOKEN_CAP ? now : s.lastTokenRegenAt + gained * TOKEN_REGEN_MS,
           });
         }
       },
 
-      consumeToken: () => {
-        const state = get();
-        if (state.tokens <= 0) return false;
-        const wasAtCap = state.tokens >= TOKEN_CAP;
+      cycleMultiplier: () => {
+        const s = get();
+        const th = ECONOMY_AND_COLLECTION.tokens.multiplierUnlockThreshold;
+        const order: Array<1 | 2 | 3> = [1, 2, 3];
+        const nextIdx = (order.indexOf(s.multiplier) + 1) % order.length;
+        const candidate = order[nextIdx];
+        if (s.tokens < th[candidate]) {
+          if (candidate === 3 && s.multiplier !== 1) {
+            set({ multiplier: 1 });
+          } else {
+            s.pushToast(`持有 ≥ ${th[candidate]} 兑换币解锁 ${candidate}x 倍率`, 'info');
+          }
+          return;
+        }
+        set({ multiplier: candidate });
+        s.pushToast(`⚡ 已切换至 ${candidate}x 投掷倍率`, 'gold');
+      },
+
+      setMultiplier: (m) => {
+        const s = get();
+        set({ multiplier: clampMultiplierForTokens(m, s.tokens) });
+      },
+
+      consumeDropTokens: () => {
+        const s = get();
+        const activeMult = clampMultiplierForTokens(s.multiplier, s.tokens);
+        if (s.tokens < 1) {
+          return { ok: false, spent: 0, dropNumber: s.totalDrops, chip: s.currentChip };
+        }
+        const spend = Math.min(activeMult, s.tokens);
+        const wasAtCap = s.tokens >= TOKEN_CAP;
+        const nextTokens = s.tokens - spend;
+        const nextDropNumber = s.totalDrops + 1;
+        const droppedChip = s.currentChip;
+        const nextDropsSinceBox = s.dropsSinceLastBox + 1;
+        const nextMult = clampMultiplierForTokens(activeMult, nextTokens);
+
+        // Advance FTUE_00 -> FTUE_01 on drop 1
+        let nextFtue = s.ftueStep;
+        if (s.ftueStep === 'FTUE_00_AIM_FIRST_DROP' && nextDropNumber === 1) {
+          nextFtue = 'FTUE_01_SECOND_MERGE_FOR_BOX';
+        }
+
+        // End FTUE when tokens hit 0 after the main onboarding beats
+        const triggerSessionEnd =
+          nextTokens === 0 && s.ftueStep !== 'FTUE_COMPLETE' && nextDropNumber >= 20;
+        if (triggerSessionEnd) {
+          nextFtue = 'FTUE_COMPLETE';
+        }
+
         set({
-          tokens: state.tokens - 1,
-          lastTokenRegenAt: wasAtCap ? Date.now() : state.lastTokenRegenAt,
+          tokens: nextTokens,
+          multiplier: nextMult,
+          lastTokenRegenAt: wasAtCap ? Date.now() : s.lastTokenRegenAt,
+          totalDrops: nextDropNumber,
+          dropsSinceLastBox: nextDropsSinceBox,
+          ddaActive: nextDropsSinceBox >= DECK_BALANCE.heavyBox.ddaTriggerDrops,
+          currentChip: s.nextChip,
+          nextChip: getScriptedOrRandomChip(nextDropNumber + 2),
+          ftueStep: nextFtue,
+          ftueSessionEndOpen: triggerSessionEnd ? true : s.ftueSessionEndOpen,
         });
+
+        return { ok: true, spent: spend, dropNumber: nextDropNumber, chip: droppedChip };
+      },
+
+      grantTokens: (amount, reason) => {
+        if (amount <= 0) return;
+        set((s) => ({ tokens: s.tokens + amount }));
+        if (reason) {
+          get().pushToast(reason, 'gold');
+        }
+      },
+
+      addBuildCoins: (amount) => {
+        const rounded = Math.round(amount);
+        if (rounded <= 0) return;
+        set((s) => {
+          const nextCoins = s.buildCoins + rounded;
+          let nextFtue = s.ftueStep;
+          // If first box was unboxed & we just crossed 250 coins, prompt First Upgrade!
+          if (
+            s.totalPulls >= 1 &&
+            s.machines.M01.parts.pusherBar === 0 &&
+            nextCoins >= 250 &&
+            (s.ftueStep === 'FTUE_02_TAP_FIRST_UNBOX' ||
+              s.ftueStep === 'FTUE_01_SECOND_MERGE_FOR_BOX' ||
+              s.ftueStep === 'FTUE_00_AIM_FIRST_DROP')
+          ) {
+            nextFtue = 'FTUE_03_FIRST_UPGRADE';
+          }
+          return { buildCoins: nextCoins, ftueStep: nextFtue };
+        });
+      },
+
+      addShield: (amount = 1) => {
+        const s = get();
+        const max = DECK_BALANCE.specialBlocks.shieldMaxInventory;
+        if (s.shields >= max) {
+          const overflow = Math.round(
+            DECK_BALANCE.specialBlocks.shieldOverflowCoinBase * s.getEraScale() * s.multiplier,
+          );
+          set({ buildCoins: s.buildCoins + overflow });
+          return { added: false, overflowCoins: overflow };
+        }
+        const nextShields = Math.min(max, s.shields + amount);
+        set({
+          shields: nextShields,
+          ftueStep:
+            s.ftueStep === 'FTUE_04_FIRST_GRAFFITI' || s.ftueStep === 'FTUE_05_FIRST_SHIELD'
+              ? 'FTUE_05_FIRST_SHIELD'
+              : s.ftueStep,
+        });
+        return { added: true, overflowCoins: 0 };
+      },
+
+      consumeShield: () => {
+        const s = get();
+        if (s.shields <= 0) return false;
+        set({ shields: s.shields - 1 });
         return true;
       },
 
-      refundToken: (amount = 1) => {
-        set((s) => ({ tokens: s.tokens + amount }));
+      addFever: (points) => {
+        const s = get();
+        if (s.feverUntil > Date.now()) {
+          return { triggeredFever: false };
+        }
+        const nextFever = s.fever + points * s.multiplier;
+        if (nextFever >= DECK_BALANCE.fever.thresholdPts) {
+          set({
+            fever: 100,
+            feverUntil: Date.now() + DECK_BALANCE.fever.durationSec * 1000,
+          });
+          return { triggeredFever: true };
+        }
+        set({ fever: nextFever });
+        return { triggeredFever: false };
       },
 
-      addPaintCoins: (amount) => {
-        set((s) => ({ paintCoins: s.paintCoins + amount }));
+      setCombo: (combo) => set({ combo }),
+
+      recordMerge: () => {
+        set((s) => ({
+          totalMerges: s.totalMerges + 1,
+          combo: s.combo + 1,
+        }));
       },
 
-      recordDropAttempt: () => {
+      collectHeavyBox: (type = 'normal', preRolledToyId, guaranteedMinRarity) => {
+        const uid = `HBOX-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         set((s) => {
-          const nextDry = s.consecutiveDryDrops + 1;
+          const nextCollected = s.totalBoxesCollected + 1;
+          let nextFtue = s.ftueStep;
+          if (
+            nextCollected === 1 &&
+            (s.ftueStep === 'FTUE_00_AIM_FIRST_DROP' || s.ftueStep === 'FTUE_01_SECOND_MERGE_FOR_BOX')
+          ) {
+            nextFtue = 'FTUE_02_TAP_FIRST_UNBOX';
+          }
           return {
-            consecutiveDryDrops: nextDry,
-            ddaActive: nextDry >= 8,
-          };
-        });
-      },
-
-      enqueueBox: (type, preRolledToyId, luckBoost) => {
-        const uid = `BOX-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        set((s) => {
-          const nextPending =
-            type === 'golden' && !s.goldenBox
-              ? s.pendingBoxes
-              : [...s.pendingBoxes, { uid, type, preRolledToyId, luckBoost }];
-
-          const nextGolden =
-            type === 'golden' && !s.goldenBox
-              ? { id: uid, luckBoost: luckBoost ?? 0, helpers: [] }
-              : s.goldenBox;
-
-          return {
-            pendingBoxes: nextPending,
-            goldenBox: nextGolden,
-            totalBoxesDropped: s.totalBoxesDropped + 1,
-            consecutiveDryDrops: 0,
+            pendingBoxes: [
+              ...s.pendingBoxes,
+              { uid, type, preRolledToyId, guaranteedMinRarity },
+            ],
+            totalBoxesCollected: nextCollected,
+            dropsSinceLastBox: 0,
             ddaActive: false,
-            ftueCompleted: s.totalBoxesDropped + 1 >= 2 ? true : s.ftueCompleted,
+            ftueStep: nextFtue,
           };
         });
       },
@@ -295,12 +604,15 @@ export const useGameStore = create<GameState>()(
         set({ activeUnbox: first, pendingBoxes: rest });
       },
 
-      openSpecificBox: (box) => {
-        set({ activeUnbox: box });
-      },
+      openSpecificBox: (box) => set({ activeUnbox: box }),
 
       closeUnbox: () => {
-        set({ activeUnbox: null });
+        const s = get();
+        let nextFtue = s.ftueStep;
+        if (s.ftueStep === 'FTUE_02_TAP_FIRST_UNBOX' && s.totalPulls >= 1) {
+          nextFtue = s.buildCoins >= 250 ? 'FTUE_03_FIRST_UPGRADE' : 'FTUE_01_SECOND_MERGE_FOR_BOX';
+        }
+        set({ activeUnbox: null, ftueStep: nextFtue });
       },
 
       rollBlindBox: (options) => {
@@ -312,11 +624,9 @@ export const useGameStore = create<GameState>()(
         let chosenToyId = options?.forceToyId;
 
         if (!chosenToyId) {
-          // FTUE Scripted First 5 Pulls (when not forced)
-          if (!options?.forceRarity && nextPullNum === 1) {
-            chosenToyId = 'S01-01';
-          } else if (!options?.forceRarity && nextPullNum === 2) {
-            chosenToyId = 'S01-10';
+          // FTUE Scripted First 5 Pulls
+          if (!options?.forceRarity && !options?.guaranteedMinRarity && FTUE_DROP_OVERRIDES.scriptedUnboxIds[nextPullNum]) {
+            chosenToyId = FTUE_DROP_OVERRIDES.scriptedUnboxIds[nextPullNum];
           } else if (!options?.forceRarity && nextPullNum === 5) {
             const unownedSrSsr = SERIES_01_TOYS.filter(
               (t) => (t.rarity === 'SR' || t.rarity === 'SSR') && !s.inventory[t.id],
@@ -325,64 +635,71 @@ export const useGameStore = create<GameState>()(
             const pool = unownedSrSsr.length > 0 ? unownedSrSsr : fallback;
             chosenToyId = pool[Math.floor(Math.random() * pool.length)].id;
           } else {
-            // Determine rarity tier using exact Soft & Hard Pity formulas
             let tier: Rarity;
             if (options?.forceRarity) {
               tier = options.forceRarity;
             } else {
-              const luckBonus = (options?.luckBoost ?? 0) / 100; // e.g. +0.25 from Borrow Luck
-
-              // UR Pity formula from spec:
-              // n <= 40 ? 0.01 : n >= 60 ? 1.0 : Math.min(1.0, 0.01 + 0.05 * (n - 40))
-              const baseUrProb =
-                nextPityUR <= 40
-                  ? 0.01
-                  : nextPityUR >= 60
+              const urProb =
+                nextPityUR <= GACHA_PITY_BALANCE.urSoftPityStart
+                  ? GACHA_PITY_BALANCE.baseWeights.UR
+                  : nextPityUR >= GACHA_PITY_BALANCE.urHardPity
                     ? 1.0
-                    : Math.min(1.0, 0.01 + 0.05 * (nextPityUR - 40));
-              const urProb = Math.min(1.0, baseUrProb + luckBonus * 0.15);
+                    : Math.min(
+                        1.0,
+                        GACHA_PITY_BALANCE.baseWeights.UR +
+                          GACHA_PITY_BALANCE.urSoftPityStep *
+                            (nextPityUR - GACHA_PITY_BALANCE.urSoftPityStart),
+                      );
 
-              // SSR Soft Pity starts at pull 20 (+8% per pull), Hard Pity at 30
-              const baseSsrProb =
-                nextPitySSR >= 30
+              const ssrProb =
+                nextPitySSR >= GACHA_PITY_BALANCE.ssrHardPity
                   ? 1.0
-                  : nextPitySSR >= 20
-                    ? Math.min(1.0, 0.04 + 0.08 * (nextPitySSR - 19))
-                    : 0.04;
-              const ssrProb = Math.min(1.0, baseSsrProb + luckBonus * 0.35);
+                  : nextPitySSR >= GACHA_PITY_BALANCE.ssrSoftPityStart
+                    ? Math.min(
+                        1.0,
+                        GACHA_PITY_BALANCE.baseWeights.SSR +
+                          GACHA_PITY_BALANCE.ssrSoftPityStep *
+                            (nextPitySSR - GACHA_PITY_BALANCE.ssrSoftPityStart + 1),
+                      )
+                    : GACHA_PITY_BALANCE.baseWeights.SSR;
 
               const roll = Math.random();
               if (roll < urProb) {
                 tier = 'UR';
               } else if (roll < urProb + ssrProb) {
                 tier = 'SSR';
+              } else if (options?.guaranteedMinRarity === 'SR') {
+                tier = 'SR';
               } else {
-                // Remaining split between SR (21%) and R (74%)
-                const srShare = 21 / (21 + 74);
-                tier = Math.random() < srShare + luckBonus * 0.12 ? 'SR' : 'R';
+                const srShare =
+                  GACHA_PITY_BALANCE.baseWeights.SR /
+                  (GACHA_PITY_BALANCE.baseWeights.SR + GACHA_PITY_BALANCE.baseWeights.R);
+                tier = Math.random() < srShare ? 'SR' : 'R';
               }
             }
 
-            // Pick figure within chosen tier, applying 1.6x unowned boost when unique regular < 8/12
             const uniqueRegularOwned = SERIES_01_TOYS.filter(
               (t) => !t.isHidden && Boolean(s.inventory[t.id]),
             ).length;
-            const applyUnownedBoost = uniqueRegularOwned < 8;
+            const applyUnownedBoost =
+              uniqueRegularOwned < GACHA_PITY_BALANCE.unownedBoostThresholdCount;
 
             const candidates = SERIES_01_TOYS.filter((t) => t.rarity === tier);
             chosenToyId = weightedPick(
               candidates.map((t) => ({
                 item: t.id,
-                weight: t.baseWeight * (applyUnownedBoost && !s.inventory[t.id] ? 1.6 : 1.0),
+                weight:
+                  t.baseWeight *
+                  (applyUnownedBoost && !s.inventory[t.id]
+                    ? GACHA_PITY_BALANCE.unownedWeightBoost
+                    : 1.0),
               })),
             );
           }
         }
 
         const toy = getToyById(chosenToyId);
-        const isNew = !s.inventory[chosenToyId];
-
-        return { toyId: toy.id, isNew, rarity: toy.rarity };
+        return { toyId: toy.id, isNew: !s.inventory[toy.id], rarity: toy.rarity };
       },
 
       commitUnboxedToy: (toyId) => {
@@ -391,111 +708,131 @@ export const useGameStore = create<GameState>()(
         const existing = s.inventory[toyId];
         const isNew = !existing;
 
-        let overflowCoins = 0;
-        let nextEntry: InventoryEntry;
+        const nextEntry: InventoryEntry = existing
+          ? {
+              ...existing,
+              count: existing.count + 1,
+              spares: existing.spares + 1,
+              tradable: true,
+            }
+          : {
+              toyId,
+              count: 1,
+              spares: 0,
+              variant: 'standard',
+              tradable: false,
+              firstObtainedAt: Date.now(),
+            };
 
-        if (!existing) {
-          nextEntry = {
-            toyId,
-            count: 1,
-            spares: 0,
-            level: 1,
-            firstObtainedAt: Date.now(),
-          };
-        } else if (existing.level >= MAX_STAR_LEVEL) {
-          overflowCoins = OVERFLOW_PAINT_COINS;
-          nextEntry = {
-            ...existing,
-            count: existing.count + 1,
-          };
-        } else {
-          nextEntry = {
-            ...existing,
-            count: existing.count + 1,
-            spares: existing.spares + 1,
-          };
+        const nextInventory = { ...s.inventory, [toyId]: nextEntry };
+        const ownedIds = Object.keys(nextInventory);
+
+        // Evaluate Series 01 Album Milestones (major Drop Token faucets!)
+        const newMilestones: string[] = [];
+        const claimed = new Set(s.claimedMilestones);
+        let bonusTokens = 0;
+        const nextThemes = new Set<ShowcaseThemeId>(s.unlockedThemes);
+        let holoSkin = s.astroHoloSkinUnlocked;
+
+        if (!claimed.has('owned5') && ownedIds.length >= 5) {
+          claimed.add('owned5');
+          bonusTokens += ECONOMY_AND_COLLECTION.albumMilestones.owned5.tokens;
+          newMilestones.push(`图鉴收集满 5 款！+${ECONOMY_AND_COLLECTION.albumMilestones.owned5.tokens} 兑换币`);
+        }
+
+        const allR = SERIES_01_TOYS.filter((t) => t.rarity === 'R');
+        if (!claimed.has('allR9') && allR.every((t) => Boolean(nextInventory[t.id]))) {
+          claimed.add('allR9');
+          bonusTokens += ECONOMY_AND_COLLECTION.albumMilestones.allR9.tokens;
+          nextThemes.add('cyber');
+          newMilestones.push(`集齐全部 9 款常规款！+${ECONOMY_AND_COLLECTION.albumMilestones.allR9.tokens} 兑换币 & 解锁「赛博粉霓虹」娃柜`);
+        }
+
+        const allSR = SERIES_01_TOYS.filter((t) => t.rarity === 'SR');
+        if (!claimed.has('allSR3') && allSR.every((t) => Boolean(nextInventory[t.id]))) {
+          claimed.add('allSR3');
+          bonusTokens += ECONOMY_AND_COLLECTION.albumMilestones.allSR3.tokens;
+          nextThemes.add('starlight');
+          newMilestones.push(`集齐全部 3 款稀有 SR！+${ECONOMY_AND_COLLECTION.albumMilestones.allSR3.tokens} 兑换币 & 解锁「星夜展柜」`);
+        }
+
+        if (!claimed.has('fullSeries14') && ownedIds.length >= SERIES_01_TOYS.length) {
+          claimed.add('fullSeries14');
+          bonusTokens += ECONOMY_AND_COLLECTION.albumMilestones.fullSeries14.tokens;
+          holoSkin = true;
+          newMilestones.push(`🎉 Series 01 全图鉴集齐！+${ECONOMY_AND_COLLECTION.albumMilestones.fullSeries14.tokens} 兑换币 & 永久全息机台皮肤`);
         }
 
         const resetSSR = toy.rarity === 'SSR' || toy.rarity === 'UR';
         const resetUR = toy.rarity === 'UR';
+        const nextPulls = s.totalPulls + 1;
+
+        let nextFtue = s.ftueStep;
+        if (nextPulls === 2 && toy.id === 'S01-10' && s.ftueStep !== 'FTUE_COMPLETE') {
+          nextFtue = 'FTUE_07_FIRST_FEVER_AND_SR';
+        }
 
         set({
-          inventory: {
-            ...s.inventory,
-            [toyId]: nextEntry,
-          },
-          totalPulls: s.totalPulls + 1,
+          inventory: nextInventory,
+          totalPulls: nextPulls,
           pitySSR: resetSSR ? 0 : s.pitySSR + 1,
           pityUR: resetUR ? 0 : s.pityUR + 1,
-          paintCoins: s.paintCoins + overflowCoins,
+          tokens: s.tokens + bonusTokens,
+          claimedMilestones: Array.from(claimed),
+          unlockedThemes: Array.from(nextThemes),
+          astroHoloSkinUnlocked: holoSkin,
+          ftueStep: nextFtue,
         });
 
-        return { isNew, overflowCoins, newLevel: nextEntry.level };
+        for (const msg of newMilestones) {
+          get().pushToast(`🏆 ${msg}`, 'gold');
+        }
+
+        return { isNew, newMilestones };
       },
 
-      starUpToy: (toyId) => {
+      upgradeCosmeticVariant: (toyId) => {
         const s = get();
         const entry = s.inventory[toyId];
-        if (!entry || entry.level >= MAX_STAR_LEVEL) {
-          return { success: false, unlockedPassive: false, newLevel: entry?.level ?? 1 };
+        if (!entry) return { success: false };
+        const idx = COSMETIC_VARIANT_ORDER.indexOf(entry.variant);
+        if (idx < 0 || idx >= COSMETIC_VARIANT_ORDER.length - 1) {
+          return { success: false };
         }
-        const cost = STAR_UP_COSTS[entry.level] ?? 99;
-        if (entry.spares < cost) {
-          return { success: false, unlockedPassive: false, newLevel: entry.level };
-        }
-        const nextLevel = entry.level + 1;
+        const nextVariant = COSMETIC_VARIANT_ORDER[idx + 1];
+        const cost = COSMETIC_VARIANT_META[nextVariant].upgradeCostFromPrev;
+        if (entry.spares < cost) return { success: false };
+
+        const serial =
+          nextVariant === 'holo'
+            ? `#${String(Math.floor(1 + Math.random() * 999)).padStart(3, '0')}`
+            : entry.holoSerial;
+
         set({
           inventory: {
             ...s.inventory,
             [toyId]: {
               ...entry,
               spares: entry.spares - cost,
-              level: nextLevel,
+              variant: nextVariant,
+              holoSerial: serial,
             },
           },
         });
-        return {
-          success: true,
-          unlockedPassive: nextLevel === 3,
-          newLevel: nextLevel,
-        };
+        return { success: true, variant: nextVariant, serial };
       },
 
-      equipToy: (toyId) => {
-        set({ equippedToyId: toyId });
-      },
-
-      buyXrayCard: () => {
-        const s = get();
-        if (s.paintCoins < XRAY_CARD_COST) return false;
-        set({
-          paintCoins: s.paintCoins - XRAY_CARD_COST,
-          xrayCards: s.xrayCards + 1,
+      toggleToyTradable: (toyId) => {
+        set((s) => {
+          const entry = s.inventory[toyId];
+          if (!entry || entry.spares <= 0) return s;
+          return {
+            inventory: {
+              ...s.inventory,
+              [toyId]: { ...entry, tradable: !entry.tradable },
+            },
+          };
         });
-        return true;
-      },
-
-      consumeXrayCard: () => {
-        const s = get();
-        if (s.xrayCards <= 0) return false;
-        set({ xrayCards: s.xrayCards - 1 });
-        return true;
-      },
-
-      unlockTheme: (theme) => {
-        const s = get();
-        if (s.unlockedThemes.includes(theme)) {
-          set({ showcaseTheme: theme });
-          return true;
-        }
-        const cost = SHOWCASE_THEMES[theme].cost;
-        if (s.paintCoins < cost) return false;
-        set({
-          paintCoins: s.paintCoins - cost,
-          unlockedThemes: [...s.unlockedThemes, theme],
-          showcaseTheme: theme,
-        });
-        return true;
       },
 
       selectTheme: (theme) => {
@@ -505,70 +842,239 @@ export const useGameStore = create<GameState>()(
         }
       },
 
-      activateSideRails: (durationSec = 30) => {
-        set({ sideRailsUntil: Date.now() + durationSec * 1000 });
+      switchMachine: (id) => {
+        const s = get();
+        if (!s.unlockedMachines.includes(id)) return;
+        set({ activeMachineId: id });
+      },
+
+      upgradeMachinePart: (part) => {
+        const s = get();
+        const mId = s.activeMachineId;
+        const mCfg = MACHINES_CONFIG[mId];
+        const mProg = s.machines[mId];
+        const currLv = mProg.parts[part];
+
+        if (currLv >= 3) {
+          return { success: false, newLevel: currLv, machineCompleted: mProg.completed };
+        }
+        if (mProg.graffiti[part]) {
+          s.pushToast('请先花费少量建设金把涂鸦擦干净，再升级该部件哦！', 'pink');
+          return { success: false, newLevel: currLv, machineCompleted: mProg.completed };
+        }
+
+        const cost = mCfg.partCosts[part][currLv];
+        if (s.buildCoins < cost) {
+          return { success: false, newLevel: currLv, machineCompleted: mProg.completed };
+        }
+
+        const nextLv = currLv + 1;
+        const nextParts = { ...mProg.parts, [part]: nextLv };
+        const allMaxed = PART_ORDER.every((pk) => nextParts[pk] >= 3);
+
+        let nextUnlocked = s.unlockedMachines;
+        let nextMachineId: MachineId | undefined;
+        let bonusTokens = 0;
+        const nextPending = [...s.pendingBoxes];
+        let rewardClaimed = mProg.completionRewardClaimed;
+
+        if (allMaxed && !rewardClaimed) {
+          rewardClaimed = true;
+          bonusTokens = mCfg.completionReward.tokens;
+          for (let i = 0; i < mCfg.completionReward.bonusBoxes; i++) {
+            nextPending.push({
+              uid: `MCOMP-${mId}-${Date.now()}-${i}`,
+              type: mCfg.completionReward.guaranteedMinRarity === 'SR' ? 'ssr_bonus' : 'normal',
+              guaranteedMinRarity: mCfg.completionReward.guaranteedMinRarity,
+            });
+          }
+          const idx = MACHINE_ORDER.indexOf(mId);
+          if (idx >= 0 && idx < MACHINE_ORDER.length - 1) {
+            nextMachineId = MACHINE_ORDER[idx + 1];
+            if (!nextUnlocked.includes(nextMachineId)) {
+              nextUnlocked = [...nextUnlocked, nextMachineId];
+            }
+          }
+        }
+
+        let nextFtue = s.ftueStep;
+        if (s.ftueStep === 'FTUE_03_FIRST_UPGRADE') {
+          nextFtue = 'FTUE_04_FIRST_GRAFFITI';
+        }
+
+        set({
+          buildCoins: s.buildCoins - cost,
+          tokens: s.tokens + bonusTokens,
+          pendingBoxes: nextPending,
+          unlockedMachines: nextUnlocked,
+          machines: {
+            ...s.machines,
+            [mId]: {
+              ...mProg,
+              parts: nextParts,
+              completed: allMaxed,
+              completionRewardClaimed: rewardClaimed,
+            },
+          },
+          ftueStep: nextFtue,
+          upgradeFxSignal: { part, level: nextLv, at: Date.now() },
+          machineCompletedBanner:
+            allMaxed && !mProg.completed ? { machineId: mId, nextMachineId } : s.machineCompletedBanner,
+        });
+
+        return {
+          success: true,
+          newLevel: nextLv,
+          machineCompleted: allMaxed && !mProg.completed,
+          nextMachineId,
+        };
+      },
+
+      cleanPartGraffiti: (part) => {
+        const s = get();
+        const mId = s.activeMachineId;
+        const mProg = s.machines[mId];
+        if (!mProg.graffiti[part]) return false;
+        const cost = getPartCleanupCost(mId, part, Math.max(1, mProg.parts[part]));
+        if (s.buildCoins < cost) {
+          s.pushToast(`需要 ${cost} 建设金擦干净涂鸦`, 'pink');
+          return false;
+        }
+        set({
+          buildCoins: s.buildCoins - cost,
+          machines: {
+            ...s.machines,
+            [mId]: {
+              ...mProg,
+              graffiti: { ...mProg.graffiti, [part]: null },
+            },
+          },
+          upgradeFxSignal: { part, level: mProg.parts[part], at: Date.now() },
+        });
+        return true;
+      },
+
+      applyIncomingFriendPrank: (shopkeeper) => {
+        const s = get();
+        const actor = shopkeeper ?? pickRandomShopkeeper();
+        const mId = s.activeMachineId;
+        const mProg = s.machines[mId];
+
+        if (s.shields > 0) {
+          set({
+            shields: s.shields - 1,
+            socialLog: [
+              {
+                id: `LOG-${Date.now()}`,
+                text: `🛡️ 防尘亚克力罩弹飞了「${actor.name}」的涂鸦颜料球！`,
+                at: Date.now(),
+                actorId: actor.id,
+              },
+              ...s.socialLog.slice(0, 19),
+            ],
+          });
+          return { blockedByShield: true, actor };
+        }
+
+        const cleanUpgradedParts = PART_ORDER.filter(
+          (pk) => mProg.parts[pk] > 0 && !mProg.graffiti[pk],
+        );
+        const candidates =
+          cleanUpgradedParts.length > 0
+            ? cleanUpgradedParts
+            : PART_ORDER.filter((pk) => !mProg.graffiti[pk]);
+        const targetPart = candidates[Math.floor(Math.random() * candidates.length)] ?? 'pusherBar';
+        const palette = ['#FF5D8F', '#F59E0B', '#8B5CF6', '#10B981'];
+        const stickers = ['到此一游🎨', '星糖盖章✨', '借点欧气🍀', '贴贴~💖'];
+
+        set({
+          machines: {
+            ...s.machines,
+            [mId]: {
+              ...mProg,
+              graffiti: {
+                ...mProg.graffiti,
+                [targetPart]: {
+                  by: actor.name,
+                  color: palette[Math.floor(Math.random() * palette.length)],
+                  sticker: stickers[Math.floor(Math.random() * stickers.length)],
+                  at: Date.now(),
+                },
+              },
+            },
+          },
+          socialLog: [
+            {
+              id: `LOG-${Date.now()}`,
+              text: `🎨 「${actor.name}」来串门，在你的机台上贴了搞怪涂鸦贴纸！`,
+              at: Date.now(),
+              actorId: actor.id,
+            },
+            ...s.socialLog.slice(0, 19),
+          ],
+        });
+        return { blockedByShield: false, part: targetPart, actor };
+      },
+
+      dismissMachineCompletedBanner: () => set({ machineCompletedBanner: null }),
+
+      triggerSocialEvent: (forcedType, forcedShopkeeperId, scripted = false) => {
+        const s = get();
+        if (s.activeSocialEvent) return;
+        const type =
+          forcedType ??
+          (Math.random() < 0.6 ? 'graffiti' : 'sweep');
+        const target = forcedShopkeeperId
+          ? getShopkeeperById(forcedShopkeeperId)
+          : pickRandomShopkeeper();
+
+        set({
+          activeSocialEvent: {
+            uid: `EVT-${Date.now()}`,
+            type,
+            target,
+            multiplierSnapshot: s.multiplier,
+            forcedUnshielded: scripted && type === 'graffiti',
+            scriptedSweep: scripted && type === 'sweep',
+          },
+        });
+      },
+
+      closeSocialEvent: () => set({ activeSocialEvent: null }),
+
+      appendSocialLog: (text, actorId) => {
+        set((s) => ({
+          socialLog: [
+            { id: `LOG-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, text, at: Date.now(), actorId },
+            ...s.socialLog.slice(0, 19),
+          ],
+        }));
       },
 
       claimAdTokens: () => {
         const s = get();
         const tKey = todayKey();
-        const used = s.dailyAdDate === tKey ? s.dailyAdClaims : 0;
-        if (used >= 5) return false;
+        const used = s.dailyDate === tKey ? s.dailyAdClaims : 0;
+        if (used >= ECONOMY_AND_COLLECTION.tokens.adRefillDailyLimit) return false;
         set({
-          dailyAdDate: tKey,
+          dailyDate: tKey,
           dailyAdClaims: used + 1,
-          tokens: s.tokens + 15,
+          tokens: s.tokens + ECONOMY_AND_COLLECTION.tokens.adRefillAmount,
         });
         return true;
       },
 
-      claimShareBonus: () => {
+      claimSocialShareTokens: () => {
         const s = get();
         const tKey = todayKey();
-        if (s.dailyAdDate === tKey && s.shareBonusClaimedToday) return false;
+        const used = s.dailyDate === tKey ? s.dailySocialClaims : 0;
+        if (used >= ECONOMY_AND_COLLECTION.tokens.socialBonusDailyLimit) return false;
         set({
-          dailyAdDate: tKey,
-          shareBonusClaimedToday: true,
-          tokens: s.tokens + 10,
+          dailyDate: tKey,
+          dailySocialClaims: used + 1,
+          tokens: s.tokens + ECONOMY_AND_COLLECTION.tokens.socialBonusAmount,
         });
         return true;
-      },
-
-      setComboAndFever: (combo, feverDelta) => {
-        set((s) => ({
-          combo,
-          fever: Math.min(100, Math.max(0, s.fever + feverDelta)),
-        }));
-      },
-
-      recordMerge: () => {
-        set((s) => ({
-          totalMerges: s.totalMerges + 1,
-          combo: s.combo + 1,
-          fever: Math.min(100, s.fever + 24),
-        }));
-      },
-
-      setActiveModal: (modal) => set({ activeModal: modal }),
-
-      toggleMute: () => set((s) => ({ soundMuted: !s.soundMuted })),
-
-      pushToast: (text, tone = 'info') => {
-        const id = `T-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-        set((s) => ({
-          toasts: [...s.toasts.slice(-3), { id, text, tone }],
-        }));
-        setTimeout(() => {
-          get().dismissToast(id);
-        }, 3200);
-      },
-
-      dismissToast: (id) => {
-        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
-      },
-
-      setPhysicsTuning: (patch) => {
-        set((s) => ({ physicsTuning: { ...s.physicsTuning, ...patch } }));
       },
 
       resetGroupCase: () => {
@@ -588,7 +1094,6 @@ export const useGameStore = create<GameState>()(
         const nextSlots = s.groupCase.slots.map((sl) =>
           sl.index === slotIndex ? { ...sl, openedBy: openerName } : sl,
         );
-
         set({
           groupCase: { ...s.groupCase, slots: nextSlots },
           groupCaseFreeOpensLeft: isFriend
@@ -603,8 +1108,8 @@ export const useGameStore = create<GameState>()(
         const unopened = s.groupCase.slots.filter((sl) => !sl.openedBy);
         if (unopened.length === 0) return null;
         const pick = unopened[Math.floor(Math.random() * unopened.length)];
-        const friendNames = ['桃桃酱', '星糖阿宇', '栗子布丁', '芝士脆脆', '苏打小兔', '极光喵', '奶茶不加冰', '云朵收集者'];
-        const name = friendNames[Math.floor(Math.random() * friendNames.length)];
+        const names = ['桃桃酱', '星糖阿宇', '栗子布丁', '芝士脆脆', '苏打小兔', '极光喵', '奶茶不加冰', '云朵收集者'];
+        const name = names[Math.floor(Math.random() * names.length)];
         const toyId = get().openGroupCaseSlot(pick.index, name, true);
         if (!toyId) return null;
         return { slotIndex: pick.index, toyId };
@@ -616,88 +1121,97 @@ export const useGameStore = create<GameState>()(
         if (!allOpened || s.groupCaseBonusClaimed) return false;
         const hiddenId = Math.random() < 0.25 ? 'S01-14' : 'S01-13';
         set({ groupCaseBonusClaimed: true });
-        get().enqueueBox('ssr_bonus', hiddenId, 100);
+        get().collectHeavyBox('ssr_bonus', hiddenId);
         return true;
       },
 
-      addBorrowLuckHelper: (helperName) => {
-        set((s) => {
-          const current = s.goldenBox ?? {
-            id: 'GOLD-' + Date.now().toString(36).toUpperCase(),
-            luckBoost: 0,
-            helpers: [],
-          };
-          return {
-            goldenBox: {
-              ...current,
-              luckBoost: Math.min(100, current.luckBoost + 25),
-              helpers: [...current.helpers, helperName],
-            },
-          };
-        });
+      advanceFtueStep: (step) => set({ ftueStep: step }),
+
+      dismissFtueSessionEnd: () => set({ ftueSessionEndOpen: false }),
+
+      setActiveModal: (modal) => set({ activeModal: modal }),
+
+      toggleMute: () => set((s) => ({ soundMuted: !s.soundMuted })),
+
+      pushToast: (text, tone = 'info') => {
+        const id = `T-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+        set((s) => ({
+          toasts: [...s.toasts.slice(-3), { id, text, tone }],
+        }));
+        setTimeout(() => {
+          get().dismissToast(id);
+        }, 3100);
       },
 
-      openGoldenBoxNow: () => {
-        const s = get();
-        if (!s.goldenBox) return;
-        const gb = s.goldenBox;
-        set({
-          goldenBox: null,
-          activeUnbox: {
-            uid: gb.id,
-            type: 'golden',
-            luckBoost: gb.luckBoost,
-          },
-        });
+      dismissToast: (id) => {
+        set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
       },
 
-      isPassiveUnlocked: (toyId) => {
-        const entry = get().inventory[toyId];
-        return Boolean(entry && entry.level >= 3);
+      setPhysicsOverride: (patch) => {
+        set((s) => ({ physicsOverride: { ...s.physicsOverride, ...patch } }));
       },
 
-      getUniqueOwnedCount: () => Object.keys(get().inventory).length,
+      getEraScale: () => MACHINES_CONFIG[get().activeMachineId].eraScale,
 
       resetSave: () => {
+        try {
+          localStorage.removeItem('popdrop_save_v2');
+        } catch {
+          // ignore
+        }
         set({
-          ...createInitialPersistedState(),
+          ...createInitialV2State(false),
           combo: 0,
           fever: 0,
-          sideRailsUntil: 0,
+          feverUntil: 0,
           activeUnbox: null,
+          activeSocialEvent: null,
           activeModal: 'none',
+          machineCompletedBanner: null,
+          ftueSessionEndOpen: false,
           ddaActive: false,
+          physicsOverride: { ...DEFAULT_PHYSICS_OVERRIDE },
         });
       },
     }),
     {
-      name: 'popdrop_save_v1',
-      partialize: (state): PersistedState => ({
+      name: 'popdrop_save_v2',
+      partialize: (state): PersistedV2State => ({
         tokens: state.tokens,
         lastTokenRegenAt: state.lastTokenRegenAt,
-        dailyAdDate: state.dailyAdDate,
+        multiplier: state.multiplier,
+        buildCoins: state.buildCoins,
+        dailyDate: state.dailyDate,
         dailyAdClaims: state.dailyAdClaims,
-        shareBonusClaimedToday: state.shareBonusClaimedToday,
-        paintCoins: state.paintCoins,
-        xrayCards: state.xrayCards,
+        dailySocialClaims: state.dailySocialClaims,
+        shields: state.shields,
+        currentChip: state.currentChip,
+        nextChip: state.nextChip,
+        activeMachineId: state.activeMachineId,
+        unlockedMachines: state.unlockedMachines,
+        machines: state.machines,
+        astroHoloSkinUnlocked: state.astroHoloSkinUnlocked,
         inventory: state.inventory,
-        equippedToyId: state.equippedToyId,
+        claimedMilestones: state.claimedMilestones,
         totalPulls: state.totalPulls,
         pitySSR: state.pitySSR,
         pityUR: state.pityUR,
         pendingBoxes: state.pendingBoxes,
-        goldenBox: state.goldenBox,
         groupCase: state.groupCase,
         groupCaseFreeOpensLeft: state.groupCaseFreeOpensLeft,
         groupCaseBonusClaimed: state.groupCaseBonusClaimed,
+        socialLog: state.socialLog,
         showcaseTheme: state.showcaseTheme,
         unlockedThemes: state.unlockedThemes,
-        totalBoxesDropped: state.totalBoxesDropped,
+        ftueStep: state.ftueStep,
+        totalDrops: state.totalDrops,
         totalMerges: state.totalMerges,
-        ftueCompleted: state.ftueCompleted,
+        totalBoxesCollected: state.totalBoxesCollected,
+        dropsSinceLastBox: state.dropsSinceLastBox,
         soundMuted: state.soundMuted,
-        consecutiveDryDrops: state.consecutiveDryDrops,
       }),
     },
   ),
 );
+
+export type { ChipTier };

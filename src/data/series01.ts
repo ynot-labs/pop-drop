@@ -1,3 +1,6 @@
+// src/data/series01.ts
+// V2.0 Zero-Stat Pure Aesthetic Series 01 "星糖漫游 (Astro Candy)" Collection
+
 export type Rarity = 'R' | 'SR' | 'SSR' | 'UR';
 
 export type MaterialTier =
@@ -7,21 +10,43 @@ export type MaterialTier =
   | 'Tier3_Chrome'
   | 'Tier4_Glitter';
 
-export type PassiveKey =
-  | 'balanced'
-  | 'landing_nudge'
-  | 'low_friction'
-  | 'high_bounce'
-  | 'low_com'
-  | 'wide_body'
-  | 'side_flick'
-  | 'wide_shockwave'
-  | 'double_bounce'
-  | 'merge_boost'
-  | 'pusher_surge'
-  | 'coin_magnet'
-  | 'landing_shockwave'
-  | 'ultimate_bulldozer';
+/** Purely cosmetic shake-unbox weight tier (never used in pusher physics!) */
+export type ShakeWeightClass = 'light' | 'solid' | 'medium' | 'heavy' | 'ultra';
+
+/** Purely cosmetic Showcase custom-paint progression ("潮玩改娃升级", zero stats) */
+export type CosmeticVariant = 'standard' | 'pearl' | 'chrome' | 'holo';
+
+export const COSMETIC_VARIANT_ORDER: CosmeticVariant[] = ['standard', 'pearl', 'chrome', 'holo'];
+
+export const COSMETIC_VARIANT_META: Record<
+  CosmeticVariant,
+  { name: string; badge: string; upgradeCostFromPrev: number; gradient: string }
+> = {
+  standard: {
+    name: '原厂标准款',
+    badge: '标准',
+    upgradeCostFromPrev: 0,
+    gradient: 'from-slate-100 to-slate-200',
+  },
+  pearl: {
+    name: '珠光闪耀改娃',
+    badge: '珠光',
+    upgradeCostFromPrev: 2,
+    gradient: 'from-pink-200 via-purple-200 to-sky-200',
+  },
+  chrome: {
+    name: '液态电镀改娃',
+    badge: '电镀',
+    upgradeCostFromPrev: 4,
+    gradient: 'from-slate-200 via-violet-300 to-cyan-200',
+  },
+  holo: {
+    name: '限量编号全息异色',
+    badge: '全息限量',
+    upgradeCostFromPrev: 6,
+    gradient: 'from-blue-400 via-pink-400 to-amber-300',
+  },
+};
 
 export interface ToyAccessories {
   head: string;
@@ -38,13 +63,12 @@ export interface ToyConfig {
   baseColor: string;
   accentColor: string;
   accessories: ToyAccessories;
-  mass: number;
-  restitution: number;
-  passiveKey: PassiveKey;
-  passiveTitle: string;
-  passiveDesc: string;
+  /** Used ONLY for 3-second tactile shake-to-unbox sound & jiggle cues */
+  shakeWeightClass: ShakeWeightClass;
+  /** Display weight in grams strictly for the tactile unbox inspection feel */
+  displayGrams: number;
   faceIndex: number; // 0..15 in 4x4 procedural kawaii face atlas
-  baseWeight: number; // Pull weight within its rarity pool or global
+  baseWeight: number;
   isHidden: boolean;
   glbUrl?: string; // Optional hot-swap URL for external Blender .glb export
 }
@@ -59,11 +83,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#FFF5E4',
     accentColor: '#FFB4A2',
     accessories: { head: 'Bubble Helmet', back: 'Mini JetPack', handR: 'Lollipop' },
-    mass: 1.0,
-    restitution: 0.35,
-    passiveKey: 'balanced',
-    passiveTitle: '均衡基准款',
-    passiveDesc: '全能稳定推台，落点精准不易偏移',
+    shakeWeightClass: 'light',
+    displayGrams: 72,
     faceIndex: 0,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -77,11 +98,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#FFCAD4',
     accentColor: '#FF5D8F',
     accessories: { head: 'Bear Hood', back: 'Ribbon', handR: 'Strawberry Bag' },
-    mass: 1.1,
-    restitution: 0.45,
-    passiveKey: 'landing_nudge',
-    passiveTitle: '落地微弹',
-    passiveDesc: '触地瞬间产生轻微震荡，微推周围盒子',
+    shakeWeightClass: 'light',
+    displayGrams: 76,
     faceIndex: 1,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -95,11 +113,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#D8E2DC',
     accentColor: '#95D5B2',
     accessories: { head: 'Cat Headphones', back: 'Pudding Cap', handR: 'Spoon' },
-    mass: 0.9,
-    restitution: 0.4,
-    passiveKey: 'low_friction',
-    passiveTitle: '顺滑低阻',
-    passiveDesc: '本体滑动摩擦降低 15%，推台切入更顺滑',
+    shakeWeightClass: 'light',
+    displayGrams: 68,
     faceIndex: 2,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -113,11 +128,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#BDE0FE',
     accentColor: '#A2D2FF',
     accessories: { head: 'Floppy Bunny Ears', back: 'Bubble', handR: 'Soda Bottle' },
-    mass: 0.95,
-    restitution: 0.55,
-    passiveKey: 'high_bounce',
-    passiveTitle: '高弹连跳',
-    passiveDesc: '高弹性连跳，擅长打散卡死堆叠',
+    shakeWeightClass: 'light',
+    displayGrams: 71,
     faceIndex: 3,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -131,11 +143,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#E6CCB2',
     accentColor: '#DDB892',
     accessories: { head: 'Toast Frame', back: 'Butter Pat', handR: 'Bone' },
-    mass: 1.3,
-    restitution: 0.25,
-    passiveKey: 'low_com',
-    passiveTitle: '低心稳重',
-    passiveDesc: '超低重心不易翻倒滚偏，稳定顶推盲盒',
+    shakeWeightClass: 'solid',
+    displayGrams: 88,
     faceIndex: 4,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -149,11 +158,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#E0C3FC',
     accentColor: '#C8B6FF',
     accessories: { head: 'Ram Horns', back: 'Cloud Cape', handR: 'Mini Cloud' },
-    mass: 1.05,
-    restitution: 0.5,
-    passiveKey: 'wide_body',
-    passiveTitle: '蓬松排挤',
-    passiveDesc: '碰撞体积横向 +10%，一次排挤更多盲盒',
+    shakeWeightClass: 'light',
+    displayGrams: 74,
     faceIndex: 5,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -167,11 +173,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#FFF3B0',
     accentColor: '#72EFDD',
     accessories: { head: 'Sunglasses', back: 'Duck Floatie', handR: 'Popsicle' },
-    mass: 1.0,
-    restitution: 0.45,
-    passiveKey: 'side_flick',
-    passiveTitle: '侧滑拨动',
-    passiveDesc: '碰撞产生小幅侧向拨力，松动角落盲盒',
+    shakeWeightClass: 'light',
+    displayGrams: 73,
     faceIndex: 6,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -185,11 +188,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#D8BBFF',
     accentColor: '#9D4EDD',
     accessories: { head: 'Fox Mask', back: 'Tail', handR: 'Boba Cup' },
-    mass: 0.95,
-    restitution: 0.35,
-    passiveKey: 'wide_shockwave',
-    passiveTitle: '聚能冲击',
-    passiveDesc: '碰撞合成冲击波范围 +10%',
+    shakeWeightClass: 'light',
+    displayGrams: 70,
     faceIndex: 7,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -203,11 +203,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#FDFFB6',
     accentColor: '#CAFFBF',
     accessories: { head: 'Mini Crown', back: 'Star Back', handR: 'Star Wand' },
-    mass: 1.0,
-    restitution: 0.6,
-    passiveKey: 'double_bounce',
-    passiveTitle: '二次弹跳',
-    passiveDesc: '落地后自动触发二次小跳，产生双判推力',
+    shakeWeightClass: 'light',
+    displayGrams: 75,
     faceIndex: 8,
     baseWeight: 74 / 9,
     isHidden: false,
@@ -221,11 +218,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#FFAFCC',
     accentColor: '#FF758F',
     accessories: { head: 'Peach Halo', back: 'Crystal Wings', handR: 'Glow Heart' },
-    mass: 1.25,
-    restitution: 0.4,
-    passiveKey: 'merge_boost',
-    passiveTitle: '合体爆发',
-    passiveDesc: '碰撞合成冲击推力 +25%，轻松引发雪崩',
+    shakeWeightClass: 'medium',
+    displayGrams: 98,
     faceIndex: 9,
     baseWeight: 7,
     isHidden: false,
@@ -239,11 +233,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#A0C4FF',
     accentColor: '#BDB2FF',
     accessories: { head: 'Whale Hat', back: 'Saturn Ring', handR: 'Pearl Orb' },
-    mass: 1.5,
-    restitution: 0.3,
-    passiveKey: 'pusher_surge',
-    passiveTitle: '重装压迫',
-    passiveDesc: '接触推板时获得额外 20% 向前推力',
+    shakeWeightClass: 'medium',
+    displayGrams: 106,
     faceIndex: 10,
     baseWeight: 7,
     isHidden: false,
@@ -257,11 +248,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#80FFDB',
     accentColor: '#F72585',
     accessories: { head: 'Cyber Bunny Ears', back: 'Neon Tube', handR: 'Glow Stick' },
-    mass: 1.15,
-    restitution: 0.5,
-    passiveKey: 'coin_magnet',
-    passiveTitle: '电磁微吸',
-    passiveDesc: '推进或落槽时牵引周围能量币一起掉落',
+    shakeWeightClass: 'medium',
+    displayGrams: 95,
     faceIndex: 11,
     baseWeight: 7,
     isHidden: false,
@@ -275,11 +263,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#E2E8F0',
     accentColor: '#C084FC',
     accessories: { head: 'Floating Halo', back: 'Chrome Wings', handR: 'Silver Star' },
-    mass: 1.8,
-    restitution: 0.35,
-    passiveKey: 'landing_shockwave',
-    passiveTitle: '引力震荡',
-    passiveDesc: '落地瞬间释放 1 次迷你冲击波震松全场',
+    shakeWeightClass: 'heavy',
+    displayGrams: 128,
     faceIndex: 12,
     baseWeight: 4,
     isHidden: true,
@@ -293,11 +278,8 @@ export const SERIES_01_TOYS: ToyConfig[] = [
     baseColor: '#60A5FA',
     accentColor: '#F472B6',
     accessories: { head: 'Galaxy Crown', back: 'Orbit Rings', handR: 'Diamond Scepter' },
-    mass: 2.0,
-    restitution: 0.4,
-    passiveKey: 'ultimate_bulldozer',
-    passiveTitle: '终极推土机',
-    passiveDesc: '合成触发超级强震 + 双倍掉币收益',
+    shakeWeightClass: 'ultra',
+    displayGrams: 146,
     faceIndex: 13,
     baseWeight: 1,
     isHidden: true,
@@ -312,19 +294,6 @@ export function getToyById(id: string): ToyConfig {
   return TOY_BY_ID[id] ?? SERIES_01_TOYS[0];
 }
 
-// Star-up duplicate requirements:
-// Lv.1->2: 1, Lv.2->3 (unlocks passive): 2, Lv.3->4: 4, Lv.4->5: 6
-export const STAR_UP_COSTS: Record<number, number> = {
-  1: 1,
-  2: 2,
-  3: 4,
-  4: 6,
-};
-
-export const MAX_STAR_LEVEL = 5;
-export const OVERFLOW_PAINT_COINS = 10;
-export const XRAY_CARD_COST = 15;
-
 export interface ShakeClue {
   tier: 'heavy' | 'medium' | 'light';
   badge: string;
@@ -333,25 +302,41 @@ export interface ShakeClue {
 }
 
 export function getShakeClue(toy: ToyConfig): ShakeClue {
-  if (toy.mass >= 1.5 || toy.rarity === 'SSR' || toy.rarity === 'UR') {
+  if (toy.shakeWeightClass === 'ultra') {
     return {
       tier: 'heavy',
-      badge: '手感沉甸甸的！几乎晃不动！',
-      detail: '盒身重心压手，发出低沉闷响，疑似高稀有限定材质',
+      badge: '极沉满盒、微闷回响！',
+      detail: '盒内被大尺寸皇冠与星轨完全填满，疑似大隐藏晶钻材质！',
       color: '#F59E0B',
     };
   }
-  if (toy.mass >= 1.15 || toy.rarity === 'SR') {
+  if (toy.shakeWeightClass === 'heavy') {
+    return {
+      tier: 'heavy',
+      badge: '沉甸甸的！几乎晃不动！',
+      detail: '盒身重心压手，发出低沉闷响，疑似电镀隐藏材质！',
+      color: '#F59E0B',
+    };
+  }
+  if (toy.shakeWeightClass === 'medium') {
     return {
       tier: 'medium',
-      badge: '盒内空间很满，有配饰轻碰声！',
-      detail: '摇晃阻力适中，能隐约听到透亮配饰轻叩内袋',
+      badge: '空间饱满，有配饰轻碰声！',
+      detail: '摇晃阻力适中，能隐约听到透亮配饰轻叩内袋！',
       color: '#EC4899',
+    };
+  }
+  if (toy.shakeWeightClass === 'solid') {
+    return {
+      tier: 'medium',
+      badge: '扎实微沉，手感敦实！',
+      detail: '造型厚实饱满，盒内晃动余量不大',
+      color: '#D97706',
     };
   }
   return {
     tier: 'light',
-    badge: '清脆轻巧，晃动空间较大！',
+    badge: '轻巧清脆，晃动空间较大！',
     detail: '盒内有清脆的搪胶轻撞声，经典星糖常规款手感',
     color: '#6366F1',
   };
@@ -362,13 +347,13 @@ export function getMaterialLabel(tier: MaterialTier): string {
     case 'Tier1_PVC':
       return '磨砂搪胶 PVC';
     case 'Tier2_Jelly':
-      return '冰透双层果冻';
+      return '冰透半透果冻';
     case 'Tier2_Pearl':
-      return '珠光极光釉面';
+      return '珠光渐变釉面';
     case 'Tier3_Chrome':
-      return '电镀液态液银';
+      return '电镀液态金属';
     case 'Tier4_Glitter':
-      return '星云晶钻流沙';
+      return '透明闪片内胆';
   }
 }
 
@@ -377,7 +362,7 @@ export type ShowcaseThemeId = 'cream' | 'cyber' | 'starlight';
 export interface ShowcaseTheme {
   id: ShowcaseThemeId;
   name: string;
-  cost: number;
+  unlockHint: string;
   bgTop: string;
   bgBottom: string;
   ledColor: string;
@@ -390,7 +375,7 @@ export const SHOWCASE_THEMES: Record<ShowcaseThemeId, ShowcaseTheme> = {
   cream: {
     id: 'cream',
     name: '奶油日光',
-    cost: 0,
+    unlockHint: '初始自带',
     bgTop: '#FAF4EE',
     bgBottom: '#EFE7F5',
     ledColor: '#FFF7E8',
@@ -401,7 +386,7 @@ export const SHOWCASE_THEMES: Record<ShowcaseThemeId, ShowcaseTheme> = {
   cyber: {
     id: 'cyber',
     name: '赛博粉霓虹',
-    cost: 30,
+    unlockHint: '集齐 9 款常规 R 解锁',
     bgTop: '#241438',
     bgBottom: '#43154B',
     ledColor: '#FF5D8F',
@@ -412,7 +397,7 @@ export const SHOWCASE_THEMES: Record<ShowcaseThemeId, ShowcaseTheme> = {
   starlight: {
     id: 'starlight',
     name: '星夜展柜',
-    cost: 50,
+    unlockHint: '集齐 3 款稀有 SR 解锁',
     bgTop: '#0E1428',
     bgBottom: '#1F1B44',
     ledColor: '#93C5FD',

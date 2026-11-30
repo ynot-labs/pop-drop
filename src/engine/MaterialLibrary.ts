@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ToyConfig } from '../data/series01';
+import type { CosmeticVariant, ToyConfig } from '../data/series01';
 
 export interface ToyMaterialSet {
   outer: THREE.Material;
@@ -297,13 +297,27 @@ function createTier4GlitterCore(baseHex: string, accentHex: string): THREE.Shade
   });
 }
 
-export function getToyMaterials(toy: ToyConfig): ToyMaterialSet {
-  const cached = toyMaterialCache.get(toy.id);
+export function getToyMaterials(
+  toy: ToyConfig,
+  variant: CosmeticVariant = 'standard',
+): ToyMaterialSet {
+  const cacheKey = `${toy.id}:${variant}`;
+  const cached = toyMaterialCache.get(cacheKey);
   if (cached) return cached;
+
+  // Cosmetic custom-paint override (purely visual flex inside 3D Showcase!)
+  const effectiveTier =
+    variant === 'holo'
+      ? 'Tier4_Glitter'
+      : variant === 'chrome'
+        ? 'Tier3_Chrome'
+        : variant === 'pearl'
+          ? 'Tier2_Pearl'
+          : toy.materialTier;
 
   let set: ToyMaterialSet;
 
-  switch (toy.materialTier) {
+  switch (effectiveTier) {
     case 'Tier1_PVC': {
       set = {
         outer: createTier1PVC(toy.baseColor, toy.accentColor),
@@ -348,7 +362,7 @@ export function getToyMaterials(toy: ToyConfig): ToyMaterialSet {
     }
   }
 
-  toyMaterialCache.set(toy.id, set);
+  toyMaterialCache.set(cacheKey, set);
   return set;
 }
 

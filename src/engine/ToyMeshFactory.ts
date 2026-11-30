@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { ToyConfig } from '../data/series01';
+import { CHIP_COLORS, CHIP_TIERS, DECK_BALANCE, type ChipTier } from '../data/balance';
+import type { CosmeticVariant, ToyConfig } from '../data/series01';
 import {
   getClearAcrylicMaterial,
   getSilhouetteMaterial,
@@ -637,22 +638,21 @@ export interface CreateToyMeshOptions {
   silhouette?: boolean;
   scale?: number;
   castShadow?: boolean;
+  variant?: CosmeticVariant;
 }
 
 /**
  * Procedural 2-head-tall modular chibi toy builder.
- * Proportions match Rapier3D compound collider:
- *   Head Ball(r=0.37) @ y=0.64, Body Capsule(halfH=0.14, r=0.26) @ y=0.26.
- * Supports optional GLB hot-swap if toy.glbUrl is populated.
+ * Supports optional cosmetic custom-paint variant and GLB hot-swap.
  */
 export function createToyMesh(toy: ToyConfig, options: CreateToyMeshOptions = {}): THREE.Group {
-  const { silhouette = false, scale = 1, castShadow = true } = options;
+  const { silhouette = false, scale = 1, castShadow = true, variant = 'standard' } = options;
   const root = new THREE.Group();
   root.name = `Toy_${toy.id}`;
 
   const mats = silhouette
     ? { outer: getSilhouetteMaterial(), accent: getSilhouetteMaterial(), inner: undefined }
-    : getToyMaterials(toy);
+    : getToyMaterials(toy, variant);
 
   const buildBodyLayer = (mat: THREE.Material, layerScale: number, shadows: boolean): THREE.Group => {
     const g = new THREE.Group();
@@ -839,9 +839,9 @@ export function createBlindBoxMesh(type: 'normal' | 'golden' | 'ssr_bonus' = 'no
   const tex = getBoxTexture(isGolden);
   const bodyMat = new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: isGolden ? 0.16 : 0.42,
-    metalness: isGolden ? 0.78 : 0.06,
-    envMapIntensity: isGolden ? 1.45 : 0.9,
+    roughness: isGolden ? 0.16 : 0.36,
+    metalness: isGolden ? 0.78 : 0.08,
+    envMapIntensity: isGolden ? 1.45 : 1.0,
   });
 
   const box = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.88, 0.76), bodyMat);
@@ -849,61 +849,254 @@ export function createBlindBoxMesh(type: 'normal' | 'golden' | 'ssr_bonus' = 'no
   box.receiveShadow = true;
   group.add(box);
 
-  // Ribbon/foil band accent around top
+  // Ribbon/foil band accent around top + gift bow
   const bandMat = new THREE.MeshStandardMaterial({
-    color: isGolden ? '#FFFBEB' : '#FF6B9D',
-    roughness: 0.25,
-    metalness: isGolden ? 0.8 : 0.2,
+    color: isGolden ? '#FFFBEB' : '#FF5D8F',
+    emissive: isGolden ? '#F59E0B' : '#FF5D8F',
+    emissiveIntensity: 0.22,
+    roughness: 0.22,
+    metalness: isGolden ? 0.8 : 0.25,
   });
-  const band = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.08, 0.78), bandMat);
-  band.position.y = 0.25;
+  const band = new THREE.Mesh(new THREE.BoxGeometry(0.79, 0.09, 0.79), bandMat);
+  band.position.y = 0.24;
   group.add(band);
+
+  const bowL = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.032, 8, 16), bandMat);
+  bowL.position.set(-0.1, 0.48, 0);
+  bowL.rotation.set(0.3, 0, 0.5);
+  const bowR = bowL.clone();
+  bowR.position.x = 0.1;
+  bowR.rotation.z = -0.5;
+  group.add(bowL, bowR);
 
   return group;
 }
 
-export function createEnergyCoinMesh(): THREE.Mesh {
-  const geo = new THREE.CylinderGeometry(0.28, 0.28, 0.09, 20);
-  const mat = new THREE.MeshStandardMaterial({
-    color: '#FFD166',
-    emissive: '#F59E0B',
-    emissiveIntensity: 0.16,
-    roughness: 0.18,
-    metalness: 0.88,
-    envMapIntensity: 1.4,
-  });
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
+/** V2.0 Heavy Boss Blind Box on the Pusher Deck (1.35x scale with subtle glowing aura rim) */
+export function createHeavyBlindBoxMesh(): THREE.Group {
+  const mesh = createBlindBoxMesh('normal');
+  mesh.scale.setScalar(DECK_BALANCE.heavyBox.scaleMultiplier);
   return mesh;
 }
 
-export function createRaidBombMesh(): THREE.Group {
-  const g = new THREE.Group();
-  const sphere = new THREE.Mesh(
-    new THREE.SphereGeometry(0.46, 20, 16),
-    new THREE.MeshStandardMaterial({
-      color: '#FF477E',
-      emissive: '#FF0A54',
-      emissiveIntensity: 0.45,
-      roughness: 0.2,
-      metalness: 0.35,
-    }),
-  );
-  sphere.castShadow = true;
-  g.add(sphere);
+const chipTopTexCache = new Map<string, THREE.CanvasTexture>();
 
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(0.54, 0.05, 10, 24),
+function getChipStampTexture(colorIndex: number, tier: ChipTier): THREE.CanvasTexture {
+  const key = `${colorIndex}-${tier}`;
+  const cached = chipTopTexCache.get(key);
+  if (cached) return cached;
+
+  const style = CHIP_COLORS[colorIndex % CHIP_COLORS.length];
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createRadialGradient(128, 108, 16, 128, 128, 126);
+  grad.addColorStop(0, '#FFFFFF');
+  grad.addColorStop(0.42, style.baseHex);
+  grad.addColorStop(1, style.accentHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Cute outer ring
+  ctx.strokeStyle = tier >= 3 ? '#FFD166' : '#FFFFFF';
+  ctx.lineWidth = tier === 4 ? 18 : 12;
+  ctx.beginPath();
+  ctx.arc(128, 128, 106, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Center stamped icon & tier pips
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 84px sans-serif';
+  ctx.fillStyle = '#2F243A';
+  ctx.fillText(style.symbol, 128, 118);
+
+  // Tier stars along bottom rim
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillStyle = tier >= 3 ? '#78350F' : '#FFFFFF';
+  ctx.fillText('★'.repeat(tier), 128, 198);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  chipTopTexCache.set(key, tex);
+  return tex;
+}
+
+/**
+ * V2.0 Mergeable Vinyl Chip (4 pastel colors × Lv.1..Lv.4)
+ * Low-profile rounded vinyl puck/capsule that stacks & pushes cleanly.
+ */
+export function createVinylChipMesh(colorIndex: number, tier: ChipTier): THREE.Group {
+  const style = CHIP_COLORS[colorIndex % CHIP_COLORS.length];
+  const spec = CHIP_TIERS[tier];
+  const r = spec.radius;
+  const h = 0.24 + (tier - 1) * 0.04;
+
+  const group = new THREE.Group();
+  const topTex = getChipStampTexture(colorIndex, tier);
+
+  const sideMat = new THREE.MeshStandardMaterial({
+    color: style.baseHex,
+    roughness: tier === 1 ? 0.52 : tier === 2 ? 0.28 : tier === 3 ? 0.16 : 0.08,
+    metalness: tier === 1 ? 0.02 : tier === 2 ? 0.08 : tier === 3 ? 0.35 : 0.72,
+    envMapIntensity: 0.9 + tier * 0.2,
+  });
+
+  const topMat = new THREE.MeshStandardMaterial({
+    map: topTex,
+    roughness: tier >= 3 ? 0.12 : 0.25,
+    metalness: tier === 4 ? 0.35 : 0.05,
+    envMapIntensity: 1.15,
+  });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.96, r, h, 24), [
+    sideMat,
+    topMat,
+    sideMat,
+  ]);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  group.add(body);
+
+  // Beveled top rim ring for tactile Pop Mart vinyl finish
+  const rimMat = new THREE.MeshStandardMaterial({
+    color: tier >= 3 ? '#FFD166' : style.accentHex,
+    emissive: tier >= 3 ? '#F59E0B' : style.accentHex,
+    emissiveIntensity: tier === 4 ? 0.55 : tier === 3 ? 0.28 : 0.08,
+    roughness: 0.2,
+    metalness: tier >= 3 ? 0.7 : 0.1,
+  });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.94, 0.032, 10, 24), rimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = h / 2 - 0.015;
+  group.add(rim);
+
+  return group;
+}
+
+let eventBlockTex: THREE.CanvasTexture | null = null;
+function getEventBlockTexture(): THREE.CanvasTexture {
+  if (eventBlockTex) return eventBlockTex;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#2B1648';
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Neon diagonal carnival stripes
+  ctx.fillStyle = '#FF5D8F';
+  for (let i = -256; i < 512; i += 48) {
+    ctx.beginPath();
+    ctx.moveTo(i, 0);
+    ctx.lineTo(i + 22, 0);
+    ctx.lineTo(i - 106, 256);
+    ctx.lineTo(i - 128, 256);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(29, 18, 52, 0.82)';
+  ctx.fillRect(28, 56, 200, 144);
+  ctx.strokeStyle = '#72EFDD';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(28, 56, 200, 144);
+
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 46px sans-serif';
+  ctx.fillText('🎨📦', 128, 118);
+  ctx.fillStyle = '#72EFDD';
+  ctx.font = 'bold 30px "PingFang SC", sans-serif';
+  ctx.fillText('串门事件', 128, 172);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  eventBlockTex = tex;
+  return tex;
+}
+
+/** Layer 3: Striped Neon Visit Event Block (串门事件块) */
+export function createVisitEventBlockMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    map: getEventBlockTexture(),
+    roughness: 0.2,
+    metalness: 0.15,
+    emissive: '#7C3AED',
+    emissiveIntensity: 0.18,
+  });
+  const cube = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.72, 0.72), mat);
+  cube.castShadow = true;
+  cube.receiveShadow = true;
+  g.add(cube);
+  return g;
+}
+
+/** Layer 3: Translucent Acrylic Dust Shield Emblem (防尘罩徽章) */
+export function createShieldTokenMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.38, 0.4, 0.22, 20),
     new THREE.MeshStandardMaterial({
-      color: '#FFD166',
-      emissive: '#F59E0B',
-      emissiveIntensity: 0.5,
-      roughness: 0.2,
-      metalness: 0.8,
+      color: '#72EFDD',
+      emissive: '#2EC4B6',
+      emissiveIntensity: 0.32,
+      roughness: 0.14,
+      metalness: 0.15,
     }),
   );
-  ring.rotation.x = Math.PI / 2;
-  g.add(ring);
+  base.castShadow = true;
+  g.add(base);
+
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(0.32, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+    new THREE.MeshStandardMaterial({
+      color: '#E0F2FE',
+      roughness: 0.06,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.55,
+    }),
+  );
+  dome.position.y = 0.08;
+  g.add(dome);
   return g;
+}
+
+/** Layer 3: Shiny Build Coin Gold Brick (建设金砖) */
+export function createGoldBrickMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const brick = new THREE.Mesh(
+    new THREE.BoxGeometry(0.86, 0.34, 0.48),
+    new THREE.MeshStandardMaterial({
+      color: '#FBBF24',
+      emissive: '#D97706',
+      emissiveIntensity: 0.22,
+      roughness: 0.16,
+      metalness: 0.86,
+      envMapIntensity: 1.5,
+    }),
+  );
+  brick.castShadow = true;
+  brick.receiveShadow = true;
+  g.add(brick);
+  return g;
+}
+
+/** Fever Mode Build Coin Rain Bean (狂热金豆) */
+export function createFeverBeanMesh(): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.24, 0.24, 0.1, 16),
+    new THREE.MeshStandardMaterial({
+      color: '#FDE047',
+      emissive: '#F59E0B',
+      emissiveIntensity: 0.3,
+      roughness: 0.16,
+      metalness: 0.85,
+    }),
+  );
+  mesh.castShadow = true;
+  return mesh;
 }
