@@ -32,29 +32,32 @@ export const FTUE_HUD_UNLOCKS = {
   multiplierBtnAtDrop: 16,
 } as const;
 
-/** 开局 M01 预置台面坐标（确保前 3 投 100% 合成 + 落首盒） */
+/** 开局 M01 预置台面坐标：
+ * 100% 静态平衡（推板前缘行程上限 z = -0.40；全部预置物件位于 z >= +0.18，且重型盲盒稳坐崖内 z = 3.15）。
+ * 挂机 0 投时纹丝不动；玩家一旦从投放区投出首球即推撞合成并引爆前推！
+ */
 export const FTUE_INITIAL_BOARD = {
-  heavyBox: { x: 0.0, y: 0.55, z: 3.22 },
+  heavyBox: { x: 0.0, y: 0.6, z: 3.12 },
   chips: [
-    // Pink Lv.1 right on center drop line (z ≈ 0.0) so Drop #1 hits & merges immediately!
-    { colorIndex: 0, tier: 1 as const, x: 0.0, z: 0.05 },
+    // Pink Lv.1 sitting just in front of the pusher's max extension (-0.40) so Drop #1 pushes straight into it!
+    { colorIndex: 0, tier: 1 as const, x: 0.0, z: 0.22 },
     // Mint Lv.1 slightly left so Drop #2 merges cleanly!
     { colorIndex: 1, tier: 1 as const, x: -0.78, z: 0.32 },
-    // Front edge Lv.1 chips that cascade off for immediate Build Coins
-    { colorIndex: 2, tier: 1 as const, x: 0.98, z: 2.55 },
-    { colorIndex: 3, tier: 1 as const, x: -1.12, z: 2.62 },
-    { colorIndex: 0, tier: 1 as const, x: 0.52, z: 3.18 },
-    { colorIndex: 1, tier: 1 as const, x: -0.52, z: 3.22 },
-    { colorIndex: 2, tier: 1 as const, x: 1.52, z: 1.85 },
-    { colorIndex: 3, tier: 1 as const, x: -1.55, z: 1.82 },
-    { colorIndex: 0, tier: 1 as const, x: 0.12, z: 1.68 },
-    { colorIndex: 1, tier: 1 as const, x: -0.35, z: 1.98 },
-    { colorIndex: 2, tier: 1 as const, x: 0.72, z: 1.25 },
-    { colorIndex: 3, tier: 1 as const, x: -0.95, z: 1.15 },
-    { colorIndex: 0, tier: 1 as const, x: 1.45, z: 0.85 },
-    { colorIndex: 1, tier: 1 as const, x: -1.48, z: 0.92 },
+    // Stable front-half chip bed (all safely inside cliff edge z = 3.90)
+    { colorIndex: 2, tier: 1 as const, x: 0.88, z: 0.42 },
+    { colorIndex: 3, tier: 1 as const, x: -1.55, z: 0.85 },
+    { colorIndex: 0, tier: 1 as const, x: 1.55, z: 0.92 },
+    { colorIndex: 1, tier: 1 as const, x: -0.35, z: 1.18 },
+    { colorIndex: 2, tier: 1 as const, x: 0.48, z: 1.24 },
+    { colorIndex: 3, tier: 1 as const, x: -1.18, z: 1.75 },
+    { colorIndex: 0, tier: 1 as const, x: 0.05, z: 1.92 },
+    { colorIndex: 1, tier: 1 as const, x: 1.25, z: 1.88 },
+    { colorIndex: 2, tier: 1 as const, x: -1.65, z: 2.55 },
+    { colorIndex: 3, tier: 1 as const, x: -0.82, z: 2.75 },
+    { colorIndex: 0, tier: 1 as const, x: 0.92, z: 2.78 },
+    { colorIndex: 1, tier: 1 as const, x: 1.72, z: 2.58 },
   ],
-  goldBricks: [{ x: 1.18, z: 2.38 }],
+  goldBricks: [{ x: 1.18, z: 2.18 }],
 } as const;
 
 /** 前 15 投发牌队列与事件精准排程 */

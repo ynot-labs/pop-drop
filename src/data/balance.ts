@@ -140,12 +140,12 @@ export const MACHINES_CONFIG: Record<MachineId, MachineConfig> = {
     },
     physics: {
       gravityY: -9.81,
-      deckTiltDeg: 2.5,
-      deckFriction: 0.24,
-      pusherAmplitude: 1.45,
+      deckTiltDeg: 0,
+      deckFriction: 0.45,
+      pusherAmplitude: 1.25,
       pusherPeriodSec: 2.8,
       shockwaveLiftMult: 1.0,
-      linearDamping: 0.05,
+      linearDamping: 0.35,
     },
   },
   M02: {
@@ -172,15 +172,15 @@ export const MACHINES_CONFIG: Record<MachineId, MachineConfig> = {
     },
     physics: {
       gravityY: -10.2,
-      deckTiltDeg: 2.2,
-      deckFriction: 0.22,
-      pusherAmplitude: 1.35,
+      deckTiltDeg: 0,
+      deckFriction: 0.45,
+      pusherAmplitude: 1.2,
       pusherPeriodSec: 3.0,
       shockwaveLiftMult: 1.05,
-      linearDamping: 0.05,
+      linearDamping: 0.35,
       cascade: {
-        upperTiltDeg: 3.0,
-        upperAmplitude: 1.1,
+        upperTiltDeg: 0,
+        upperAmplitude: 0.95,
         upperPeriodSec: 2.4,
         stepDropHeight: 1.15,
       },
@@ -210,12 +210,12 @@ export const MACHINES_CONFIG: Record<MachineId, MachineConfig> = {
     },
     physics: {
       gravityY: -9.81,
-      deckTiltDeg: 2.5,
-      deckFriction: 0.24,
-      pusherAmplitude: 1.45,
+      deckTiltDeg: 0,
+      deckFriction: 0.45,
+      pusherAmplitude: 1.25,
       pusherPeriodSec: 2.8,
       shockwaveLiftMult: 1.0,
-      linearDamping: 0.05,
+      linearDamping: 0.35,
       plinko: {
         boardTiltDeg: 22,
         pegCount: 7,
@@ -248,12 +248,12 @@ export const MACHINES_CONFIG: Record<MachineId, MachineConfig> = {
     },
     physics: {
       gravityY: -6.4,
-      deckTiltDeg: 2.0,
-      deckFriction: 0.2,
-      pusherAmplitude: 1.45,
+      deckTiltDeg: 0,
+      deckFriction: 0.45,
+      pusherAmplitude: 1.25,
       pusherPeriodSec: 3.1,
       shockwaveLiftMult: 1.4,
-      linearDamping: 0.18,
+      linearDamping: 0.42,
     },
   },
 };
@@ -270,15 +270,15 @@ export type ChipTier = keyof typeof CHIP_TIERS;
 export const DECK_BALANCE = {
   /** 队列发牌概率：Lv.1 88%, Lv.2 12% */
   queueLv2Chance: 0.12,
-  chipFriction: 0.24,
-  chipRestitution: 0.22,
-  minActiveChips: 14,
-  refillChipCount: 4,
+  chipFriction: 0.42,
+  chipRestitution: 0.16,
+  chipLinearDamping: 0.35,
+  chipAngularDamping: 0.45,
 
   heavyBox: {
     maxOnDeck: 2,
     mass: 2.8,
-    friction: 0.34,
+    friction: 0.48,
     scaleMultiplier: 1.35,
     secondBoxSpawnEveryDrops: 10,
     ddaTriggerDrops: 12,
@@ -301,9 +301,8 @@ export const DECK_BALANCE = {
   fever: {
     thresholdPts: 100,
     durationSec: 10,
-    pusherSpeedMult: 1.45,
-    rainCoinCount: 10,
-    rainCoinBaseValue: 50,
+    pusherSpeedMult: 1.3,
+    coinMultiplier: 2,
   },
 } as const;
 

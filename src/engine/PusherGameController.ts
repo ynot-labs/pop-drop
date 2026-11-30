@@ -19,7 +19,6 @@ import { StudioScene } from './StudioScene';
 import { updateMaterialUniforms } from './MaterialLibrary';
 import { MachineBuilder, type MachineVisualRefs } from './MachineBuilder';
 import {
-  createFeverBeanMesh,
   createGoldBrickMesh,
   createHeavyBlindBoxMesh,
   createShieldTokenMesh,
@@ -79,10 +78,7 @@ export class PusherGameController {
   private lastFrameMs = 0;
   private elapsedSec = 0;
   private hitStopTimer = 0;
-  private replenishTimer = 0;
   private comboResetTimer = 0;
-  private feverRainTimer = 0;
-  private feverRainWavesLeft = 0;
   private wasFeverActive = false;
   private disposed = false;
   private ready = false;
@@ -100,9 +96,9 @@ export class PusherGameController {
   }
 
   private getDropZ(): number {
-    if (this.currentMachineId === 'M02') return -1.85; // Drop onto upper dessert deck
-    if (this.currentMachineId === 'M03') return -2.1; // Drop onto tilted neon Plinko pegboard
-    return -0.25; // M01 & M04 active merge zone
+    if (this.currentMachineId === 'M02') return -2.15; // Upper dessert pusher deck
+    if (this.currentMachineId === 'M03') return -2.1; // Tilted Plinko pegboard
+    return -0.85; // M01 & M04 rear pusher lane (just ahead of pusher mid-stroke)
   }
 
   public async start(): Promise<void> {
@@ -115,6 +111,7 @@ export class PusherGameController {
     this.rebuildMachineVisuals();
     this.buildAimRig();
 
+    // Initial board is spawned ONCE on fresh start (never auto-refilled!)
     if (initial.totalDrops === 0 && initial.activeMachineId === 'M01') {
       this.populateFtueBoard();
     } else {
@@ -145,7 +142,6 @@ export class PusherGameController {
       if (state.soundMuted !== prev.soundMuted) {
         soundSynth.setMuted(state.soundMuted);
       }
-      // Switch 3D machine physics & visuals
       if (state.activeMachineId !== prev.activeMachineId) {
         this.switchActiveMachine(state.activeMachineId);
       } else if (
@@ -195,7 +191,7 @@ export class PusherGameController {
   }
 
   private playUpgradeCelebrationFX(part: keyof MachineVisualRefs['partGroups']): void {
-    this.spawnConfettiBurst({ x: 0, y: 2.2, z: -0.5 }, 28);
+    this.spawnConfettiBurst({ x: 0, y: 2.3, z: -0.6 }, 30);
     this.studio.addTrauma(0.28);
     soundSynth.playStarUp();
     if (this.machineVisuals) {
@@ -204,7 +200,7 @@ export class PusherGameController {
         grp.scale.setScalar(1.12);
         setTimeout(() => {
           if (!this.disposed) grp.scale.setScalar(1.0);
-        }, 220);
+        }, 240);
       }
     }
   }
@@ -213,7 +209,7 @@ export class PusherGameController {
     this.aimGroup = new THREE.Group();
     this.aimGroup.position.set(0, DROP_Y, this.getDropZ());
 
-    const beamGeo = new THREE.CylinderGeometry(0.06, 0.26, 3.0, 16, 1, true);
+    const beamGeo = new THREE.CylinderGeometry(0.06, 0.24, 3.0, 16, 1, true);
     const beamMat = new THREE.MeshBasicMaterial({
       color: '#FF8FAB',
       transparent: true,
@@ -236,7 +232,7 @@ export class PusherGameController {
       }),
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = -DROP_Y + this.physics.deckYAtZ(this.getDropZ()) + 0.08;
+    ring.position.y = -DROP_Y + 0.08;
     this.aimGroup.add(ring);
 
     this.studio.scene.add(this.aimGroup);
@@ -255,47 +251,51 @@ export class PusherGameController {
   }
 
   /**
-   * V2.0 FTUE Pre-Loaded Board (Doc Section 6.2 & Appendix B):
-   * - 1 Heavy Blind Box teetering near front edge
-   * - Pink Lv.1 & Mint Lv.1 right behind it for guaranteed Drop 1 & Drop 2 merge shockwaves
-   * - 14 pastel Lv.1 chips + 1 Gold Brick
+   * Spawned ONCE on fresh FTUE launch.
+   * 100% static equilibrium until the player spends tokens (all items sit on 0° flat deck at z >= +0.22).
    */
   public populateFtueBoard(): void {
     this.clearAllVisualEntities();
     this.physics.clearDynamicEntities();
 
     const hb = FTUE_INITIAL_BOARD.heavyBox;
-    this.spawnHeavyBoxVisual(hb.x, this.physics.deckYAtZ(hb.z) + 0.6, hb.z);
+    this.spawnHeavyBoxVisual(hb.x, 0.595, hb.z);
 
     for (const c of FTUE_INITIAL_BOARD.chips) {
-      this.spawnChipVisual(c.colorIndex, c.tier, c.x, this.physics.deckYAtZ(c.z) + 0.16, c.z);
+      this.spawnChipVisual(c.colorIndex, c.tier, c.x, 0.13, c.z);
     }
 
     for (const gb of FTUE_INITIAL_BOARD.goldBricks) {
-      this.spawnSpecialVisual('gold_brick', gb.x, this.physics.deckYAtZ(gb.z) + 0.22, gb.z);
+      this.spawnSpecialVisual('gold_brick', gb.x, 0.18, gb.z);
     }
   }
 
-  /** Standard balanced board for M01–M04 after FTUE or machine switch */
+  /** Spawned ONCE on machine switch or reload — 100% static equilibrium when AFK */
   public populateStandardBoard(): void {
     this.clearAllVisualEntities();
     this.physics.clearDynamicEntities();
 
-    // 1 Heavy Boss Blind Box in the rear-mid zone (strictly controlled pacing)
-    this.spawnHeavyBoxVisual((Math.random() - 0.5) * 1.4, this.physics.deckYAtZ(0.8) + 0.65, 0.8);
+    // 1 Heavy Boss Blind Box solidly placed in front-mid (never self-slides on 0° deck)
+    this.spawnHeavyBoxVisual(0.0, 0.595, 2.55);
 
-    // 18 pastel Lv.1 chips spread cleanly across the deck
-    for (let i = 0; i < 18; i++) {
-      const col = i % 6;
-      const row = Math.floor(i / 6);
-      const x = -2.1 + col * 0.84 + (Math.random() - 0.5) * 0.18;
-      const z = 0.6 + row * 1.1 + (Math.random() - 0.5) * 0.2;
-      const colorIdx = (i + row) % 4;
-      this.spawnChipVisual(colorIdx, 1, x, this.physics.deckYAtZ(z) + 0.18, z);
+    // 16 pastel Lv.1 chips neatly arranged ahead of pusher's max travel (-0.40) and safely inside cliff (3.90)
+    const rows = [
+      { z: 0.42, count: 5 },
+      { z: 1.28, count: 6 },
+      { z: 2.18, count: 5 },
+    ];
+    let idx = 0;
+    for (const row of rows) {
+      for (let i = 0; i < row.count; i++) {
+        const x = (i - (row.count - 1) / 2) * 0.96;
+        if (Math.abs(x) < 0.7 && Math.abs(row.z - 2.55) < 0.75) continue;
+        this.spawnChipVisual(idx % 4, 1, x, 0.13, row.z);
+        idx++;
+      }
     }
 
-    // 1 Gold Brick on deck
-    this.spawnSpecialVisual('gold_brick', 1.25, this.physics.deckYAtZ(2.2) + 0.22, 2.2);
+    // 1 Gold Brick cleanly placed at right-front
+    this.spawnSpecialVisual('gold_brick', 1.45, 0.18, 2.75);
   }
 
   private clearAllVisualEntities(): void {
@@ -332,7 +332,7 @@ export class PusherGameController {
   }
 
   private spawnSpecialVisual(
-    kind: 'event_block' | 'shield_token' | 'gold_brick' | 'fever_bean',
+    kind: 'event_block' | 'shield_token' | 'gold_brick',
     x: number,
     y: number,
     z: number,
@@ -344,9 +344,7 @@ export class PusherGameController {
         ? createVisitEventBlockMesh()
         : kind === 'shield_token'
           ? createShieldTokenMesh()
-          : kind === 'gold_brick'
-            ? createGoldBrickMesh()
-            : createFeverBeanMesh();
+          : createGoldBrickMesh();
     mesh.position.set(x, y, z);
     this.studio.scene.add(mesh);
     this.visuals.set(entity.id, { mesh, springTimer: 0.22, targetScale: 1 });
@@ -421,6 +419,10 @@ export class PusherGameController {
     };
   }
 
+  /**
+   * THE ONLY WAY new chips or special blocks enter the pusher machine:
+   * Player actively spends `tokens`!
+   */
   public tryDropCurrentChip(): boolean {
     if (!this.ready || !this.physics.isReady()) return false;
     const now = performance.now();
@@ -435,72 +437,71 @@ export class PusherGameController {
     }
 
     this.lastDropTime = now;
-    const dropZ = this.getDropZ() + (Math.random() - 0.5) * 0.1;
+    const dropZ = this.getDropZ() + (Math.random() - 0.5) * 0.08;
     const dropY = this.currentMachineId === 'M02' ? 3.55 : DROP_Y;
 
     this.spawnChipVisual(res.chip.colorIndex, res.chip.tier, this.aimX, dropY, dropZ, false);
     soundSynth.playDropRelease();
     platformAdapter.haptic('light');
 
+    // ALL special spawns are bound strictly to this player-paid drop callback!
     this.handlePostDropSpawnsAndFtue(res.dropNumber);
     return true;
   }
 
   /**
-   * Handles both FTUE scripted spawns (drops 3, 4, 7, 10, 11, 19)
-   * and ongoing V2.0 regular deck pacing (Heavy Box cap 2, Event Block /9, Shield /7, Gold Brick /6).
+   * Strictly drop-driven spawning (ZERO timer-based or AFK auto-spawns).
+   * Drops at most ONE special object per player drop at a clean non-overlapping position.
    */
   private handlePostDropSpawnsAndFtue(dropNum: number): void {
     const s = useGameStore.getState();
 
-    // FTUE fallback #1: Guarantee first Heavy Blind Box drops by drop #3
+    // FTUE fallback #1: Guarantee first Heavy Blind Box drops by drop #3 if player aimed off-center
     if (dropNum === FTUE_DROP_OVERRIDES.guaranteeFirstBoxByDrop && s.totalBoxesCollected === 0) {
       setTimeout(() => {
         if (!this.disposed && useGameStore.getState().totalBoxesCollected === 0) {
-          this.physics.nudgeHeavyBoxesForward(7.2);
+          this.physics.nudgeHeavyBoxesForward(8.5);
+        }
+      }, 500);
+    }
+
+    // FTUE fallback #2: Guarantee >= 250 Build Coins by drop #4 so player upgrades Pusher Lv.1
+    if (dropNum === 4 && s.buildCoins < 250) {
+      setTimeout(() => {
+        if (!this.disposed && useGameStore.getState().buildCoins < 250) {
+          this.physics.nudgeGoldBricksForward(7.5);
         }
       }, 450);
     }
 
-    // FTUE fallback #2: Guarantee >= 250 Build Coins by drop #4 so player upgrades Pusher Lv.1 smoothly
-    if (dropNum === 4 && s.buildCoins < 250) {
-      setTimeout(() => {
-        if (!this.disposed && useGameStore.getState().buildCoins < 250) {
-          this.physics.nudgeGoldBricksForward(6.5);
-        }
-      }, 400);
-    }
-
-    // FTUE Scripted Event Spawns (drops 7, 10, 11)
+    // FTUE Scripted Event Spawns (drops 7, 10, 11, 19)
     if (dropNum === 7 && s.ftueStep !== 'FTUE_COMPLETE') {
-      this.spawnSpecialVisual('event_block', 0.25, 2.8, 1.45, 'graffiti');
+      this.spawnSpecialVisual('event_block', 0.4, 2.2, 0.35, 'graffiti');
       s.pushToast('🎨 串门事件块空降！推落它即可拜访好友机台', 'pink');
       return;
     }
     if (dropNum === 10 && s.ftueStep !== 'FTUE_COMPLETE') {
-      this.spawnSpecialVisual('shield_token', -0.35, 2.8, 1.55);
+      this.spawnSpecialVisual('shield_token', -0.45, 2.2, 0.35);
       s.pushToast('🛡️ 防尘亚克力罩空降！推落它保护你的机台', 'mint');
       return;
     }
     if (dropNum === 11 && s.ftueStep !== 'FTUE_COMPLETE') {
-      this.spawnSpecialVisual('event_block', 0.15, 2.8, 1.4, 'sweep');
+      this.spawnSpecialVisual('event_block', 0.2, 2.2, 0.35, 'sweep');
       s.pushToast('📦 新的串门事件块空降！推落开启仓库大扫货', 'gold');
       return;
     }
-
-    // FTUE Drop #19: Friendly Shield Defense Demo (Abu launches paintball bounced by player's shield!)
     if (dropNum === FTUE_DROP_OVERRIDES.demoIncomingPrankAtDrop && s.ftueStep !== 'FTUE_COMPLETE') {
       const abu = getShopkeeperById('ai_abu');
       const res = s.applyIncomingFriendPrank(abu);
       if (res.blockedByShield) {
         soundSynth.playMergeChime(2, 2);
         s.advanceFtueStep('FTUE_08_SHIELD_DEFENSE_DEMO');
-        s.pushToast('🛡️ 防尘亚克力罩滑稽弹飞了阿布的涂鸦球！试试切换 2x 倍率！', 'mint');
+        s.pushToast('🛡️ 防尘罩弹飞了阿布的涂鸦球！试试切换 2x 倍率！', 'mint');
       }
       return;
     }
 
-    // Standard Pacing Spawns (respecting hard caps)
+    // Count existing special items on deck
     let heavyBoxCount = 0;
     let eventBlockCount = 0;
     let shieldCount = 0;
@@ -512,47 +513,43 @@ export class PusherGameController {
       else if (ent.kind === 'gold_brick') goldBrickCount++;
     }
 
-    // Heavy Blind Box: max 2, 2nd spawns every 10 drops into the REAR half
-    if (
+    // Cleanly spawn AT MOST ONE special object per player-paid drop (no vertical mid-air stacks!)
+    const safeX = ((dropNum * 1.37) % 3.2) - 1.6;
+    const rearZ = -0.35;
+
+    if (heavyBoxCount === 0 && dropNum >= 4) {
+      this.spawnHeavyBoxVisual(safeX * 0.7, 2.3, rearZ);
+    } else if (
       dropNum > 5 &&
       dropNum % DECK_BALANCE.heavyBox.secondBoxSpawnEveryDrops === 0 &&
       heavyBoxCount < DECK_BALANCE.heavyBox.maxOnDeck
     ) {
-      this.spawnHeavyBoxVisual((Math.random() - 0.5) * 2.4, 3.0, -1.05);
-    }
-
-    // Visit Event Block every 9 drops (max 1)
-    if (
+      this.spawnHeavyBoxVisual(safeX * 0.7, 2.3, rearZ);
+    } else if (
       dropNum > 12 &&
       dropNum % DECK_BALANCE.specialBlocks.eventBlockEveryDrops === 0 &&
       eventBlockCount < DECK_BALANCE.specialBlocks.eventMaxOnDeck
     ) {
-      this.spawnSpecialVisual('event_block', (Math.random() - 0.5) * 2.6, 2.9, -0.8);
-    }
-
-    // Shield Token every 7 drops when shields < 3 (max 1 on deck)
-    if (
+      this.spawnSpecialVisual('event_block', safeX, 2.2, rearZ);
+    } else if (
       dropNum > 12 &&
       dropNum % DECK_BALANCE.specialBlocks.shieldEveryDrops === 0 &&
       s.shields < DECK_BALANCE.specialBlocks.shieldMaxInventory &&
       shieldCount === 0
     ) {
-      this.spawnSpecialVisual('shield_token', (Math.random() - 0.5) * 2.6, 2.9, -0.7);
-    }
-
-    // Gold Brick every 6 drops (max 2 on deck)
-    if (
+      this.spawnSpecialVisual('shield_token', safeX, 2.2, rearZ);
+    } else if (
       dropNum > 4 &&
       dropNum % DECK_BALANCE.specialBlocks.goldBrickEveryDrops === 0 &&
       goldBrickCount < DECK_BALANCE.specialBlocks.goldBrickMaxOnDeck
     ) {
-      this.spawnSpecialVisual('gold_brick', (Math.random() - 0.5) * 2.8, 2.9, -0.85);
+      this.spawnSpecialVisual('gold_brick', safeX, 2.2, rearZ);
     }
   }
 
-  /** Debug hook: force spawn a Heavy Blind Box on deck */
+  /** Debug hook: force spawn 1 Heavy Blind Box cleanly */
   public debugForceSpawnHeavyBox(): void {
-    this.spawnHeavyBoxVisual((Math.random() - 0.5) * 1.4, 3.1, 0.35);
+    this.spawnHeavyBoxVisual((Math.random() - 0.5) * 1.4, 2.4, 0.25);
     useGameStore.getState().pushToast('🎁 已空投 1 个重型实体盲盒', 'gold');
   }
 
@@ -567,11 +564,11 @@ export class PusherGameController {
     });
     const mesh = new THREE.Mesh(ringGeo, ringMat);
     mesh.rotation.x = -Math.PI / 2;
-    mesh.position.set(origin.x, this.physics.deckYAtZ(origin.z) + 0.14, origin.z);
+    mesh.position.set(origin.x, 0.14, origin.z);
     this.studio.scene.add(mesh);
     this.shockwaveRings.push({ mesh, age: 0, maxAge: 0.48, maxRadius: radius });
 
-    this.spawnConfettiBurst(origin, 16);
+    this.spawnConfettiBurst(origin, 14);
   }
 
   private spawnConfettiBurst(origin: { x: number; y: number; z: number }, count: number): void {
@@ -595,21 +592,23 @@ export class PusherGameController {
   private handleCollisions(
     entityPairs: ReturnType<PhysicsWorld['step']>['entityPairs'],
     surfaceHits: ReturnType<PhysicsWorld['step']>['surfaceHits'],
+    feverActive: boolean,
   ): void {
     const mergedIds = new Set<number>();
     const store = useGameStore.getState();
+    const feverMult = feverActive ? DECK_BALANCE.fever.coinMultiplier : 1;
 
     // 1. Surface & M03 Plinko Bumper Peg Hits
     for (const hit of surfaceHits) {
       if (hit.hitPlinkoPegIndex >= 0 && hit.speed > 0.8) {
         const cfg = MACHINES_CONFIG[this.currentMachineId];
         const pegCoins = Math.round(
-          (cfg.physics.plinko?.coinPerPegHitBase ?? 15) * cfg.eraScale * store.multiplier,
+          (cfg.physics.plinko?.coinPerPegHitBase ?? 15) * cfg.eraScale * store.multiplier * feverMult,
         );
         store.addBuildCoins(pegCoins);
+        store.pushFloatingPop(`+${pegCoins}`, 'gold');
         soundSynth.playCoinCollect();
 
-        // Flash the glowing neon peg!
         const pegMesh = this.machineVisuals?.plinkoPegMeshes[hit.hitPlinkoPegIndex];
         if (pegMesh) {
           const mat = pegMesh.material as THREE.MeshStandardMaterial;
@@ -622,17 +621,17 @@ export class PusherGameController {
             }
           }, 180);
         }
-      } else if (hit.speed > 1.4) {
+      } else if (hit.speed > 1.6) {
         soundSynth.playPlasticClack(hit.speed, hit.entity.mass >= 2.0);
       }
     }
 
-    // 2. Entity-to-Entity Contacts: Same-Color & Same-Tier Vinyl Chip Merge!
+    // 2. Same-Color & Same-Tier Vinyl Chip Merge!
     for (const pair of entityPairs) {
       const { entityA, entityB, relSpeed } = pair;
       if (mergedIds.has(entityA.id) || mergedIds.has(entityB.id)) continue;
 
-      if (relSpeed > 1.2) {
+      if (relSpeed > 1.3) {
         soundSynth.playPlasticClack(relSpeed, entityA.mass >= 2.0 || entityB.mass >= 2.0);
       }
 
@@ -644,7 +643,7 @@ export class PusherGameController {
         entityA.chipTier !== undefined &&
         entityA.chipTier === entityB.chipTier &&
         entityA.chipTier < 4 &&
-        relSpeed > 0.16
+        relSpeed > 0.22
       ) {
         mergedIds.add(entityA.id);
         mergedIds.add(entityB.id);
@@ -653,7 +652,7 @@ export class PusherGameController {
         const pB = entityB.body.translation();
         const mid = {
           x: (pA.x + pB.x) * 0.5,
-          y: Math.max(pA.y, pB.y) + 0.16,
+          y: Math.max(pA.y, pB.y) + 0.14,
           z: (pA.z + pB.z) * 0.5,
         };
 
@@ -665,41 +664,34 @@ export class PusherGameController {
         this.removeEntityBoth(entityB.id);
         this.spawnChipVisual(entityA.colorIndex, nextTier, mid.x, mid.y, mid.z, true);
 
-        // Emit Radial Physics Shockwave pushing heavy boxes toward front cliff!
         this.physics.applyShockwave(mid, tierSpec.shockRadius, tierSpec.shockImpulse, 1.0);
         this.spawnShockwaveFX(mid, tierSpec.shockRadius, colorStyle.accentHex);
 
-        // Micro hit-stop (30ms), camera shake, ascending chime
         this.hitStopTimer = 0.03;
-        this.comboResetTimer = 5.0;
-        this.studio.addTrauma(0.35 + nextTier * 0.06);
+        this.comboResetTimer = 4.5;
+        this.studio.addTrauma(0.32 + nextTier * 0.06);
         store.recordMerge();
 
         const updated = useGameStore.getState();
         soundSynth.playMergeChime(updated.combo, nextTier);
         platformAdapter.haptic('medium');
-
-        store.pushToast(
-          `✨ ${colorStyle.symbol} 合成 Lv.${nextTier} 冲击波！${updated.combo > 1 ? ` ${updated.combo} 连击！` : ''}`,
-          'pink',
-        );
+        store.pushFloatingPop(`✨ Lv.${nextTier} 冲击波!`, 'pink');
       }
     }
   }
 
-  private checkDropOffsAndReplenish(dt: number): void {
+  /**
+   * Drop-off collection ONLY (ZERO timer-based free chip/box auto-spawning!)
+   */
+  private checkDropOffs(feverActive: boolean): void {
     const store = useGameStore.getState();
     const eraScale = store.getEraScale();
     const mult = store.multiplier;
+    const feverMult = feverActive ? DECK_BALANCE.fever.coinMultiplier : 1;
 
     const toRemove: DynamicEntity[] = [];
-    let activeChips = 0;
-    let activeHeavyBoxes = 0;
-
     for (const ent of this.physics.getEntities()) {
       const p = ent.body.translation();
-      if (ent.kind === 'chip') activeChips++;
-      if (ent.kind === 'heavy_box') activeHeavyBoxes++;
       if (p.y < -1.2) {
         toRemove.push(ent);
       }
@@ -712,37 +704,36 @@ export class PusherGameController {
       if (isFrontCollect) {
         if (ent.kind === 'chip' && ent.chipTier) {
           const spec = CHIP_TIERS[ent.chipTier];
-          const coins = Math.round(spec.coinBase * eraScale * mult);
+          const coins = Math.round(spec.coinBase * eraScale * mult * feverMult);
           store.addBuildCoins(coins);
+          store.pushFloatingPop(`+${coins.toLocaleString()}`, feverActive ? 'pink' : 'gold');
           const fRes = store.addFever(spec.feverPts);
           soundSynth.playCoinCollect();
           if (fRes.triggeredFever) {
             this.startFeverCelebration();
           }
         } else if (ent.kind === 'heavy_box') {
-          // Non-interrupting collection straight into bottom pulsing Unbox Tray!
           store.collectHeavyBox('normal');
           soundSynth.playBoxCollect(true);
           platformAdapter.haptic('heavy');
-          store.pushToast('🎁 重型实体盲盒落袋！随时点底部托盘摇盒拆袋', 'gold');
+          store.pushFloatingPop('🎁 +1 重型盲盒!', 'pink');
+          store.pushToast('🎁 重型盲盒落袋！点击底部托盘摇盒拆袋', 'gold');
         } else if (ent.kind === 'gold_brick') {
-          const coins = Math.round(DECK_BALANCE.specialBlocks.goldBrickCoinBase * eraScale * mult);
+          const coins = Math.round(DECK_BALANCE.specialBlocks.goldBrickCoinBase * eraScale * mult * feverMult);
           store.addBuildCoins(coins);
+          store.pushFloatingPop(`🧱 +${coins.toLocaleString()}`, 'gold');
           const fRes = store.addFever(DECK_BALANCE.specialBlocks.goldBrickFeverPts);
           soundSynth.playCoinCollect();
-          store.pushToast(`🧱 建设金砖落袋 +${coins.toLocaleString()} 建设金！`, 'gold');
           if (fRes.triggeredFever) this.startFeverCelebration();
-        } else if (ent.kind === 'fever_bean') {
-          const coins = Math.round(DECK_BALANCE.fever.rainCoinBaseValue * eraScale * mult);
-          store.addBuildCoins(coins);
-          soundSynth.playCoinCollect();
         } else if (ent.kind === 'shield_token') {
           const res = store.addShield(1);
           soundSynth.playBoxPop();
           if (res.added) {
-            store.pushToast('🛡️ 获得防尘亚克力罩！可弹飞好友涂鸦恶作剧', 'mint');
+            store.pushFloatingPop('🛡️ +1 防尘罩', 'mint');
           } else {
-            store.pushToast(`🛡️ 防尘罩已满，自动转化 +${res.overflowCoins} 建设金`, 'gold');
+            const bonus = res.overflowCoins * feverMult;
+            if (feverMult > 1) store.addBuildCoins(res.overflowCoins);
+            store.pushFloatingPop(`🛡️ +${bonus}`, 'gold');
           }
         } else if (ent.kind === 'event_block') {
           soundSynth.playBoxCollect(true);
@@ -760,63 +751,25 @@ export class PusherGameController {
 
       this.removeEntityBoth(ent.id);
     }
-
-    // Dynamic Deck Replenishment
-    this.replenishTimer += dt;
-    if (this.replenishTimer > 1.2) {
-      this.replenishTimer = 0;
-
-      // Always keep at least 1 Heavy Blind Box on deck (max 2) — always rear half!
-      if (activeHeavyBoxes < 1 && store.totalDrops >= 3) {
-        this.spawnHeavyBoxVisual((Math.random() - 0.5) * 2.2, 3.0, -1.15);
-      }
-
-      // Deck fullness safety net: if active chips < 14, drop 4 free Lv.1 chips at rear
-      if (activeChips < DECK_BALANCE.minActiveChips) {
-        for (let i = 0; i < DECK_BALANCE.refillChipCount; i++) {
-          const x = -1.8 + i * 1.2 + (Math.random() - 0.5) * 0.25;
-          const z = -1.4 + Math.random() * 0.55;
-          this.spawnChipVisual(Math.floor(Math.random() * 4), 1, x, 2.3 + i * 0.25, z);
-        }
-      }
-    }
   }
 
   private startFeverCelebration(): void {
-    this.feverRainWavesLeft = 5;
-    this.feverRainTimer = 0.2;
-    this.studio.addTrauma(0.5);
+    // NO free coin rain! Fever = glowing side guard rails + 1.3x pusher speed + 2x Build Coins on active drops!
+    this.studio.addTrauma(0.42);
     soundSynth.playRarityFanfare('SR');
-    useGameStore.getState().pushToast('🔥 狂热模式开启！10 秒加速推台 + 防漏挡板 + 金豆雨！', 'gold');
+    useGameStore.getState().pushToast('🔥 10 秒狂热模式！护栏升起 · 推板 1.3x · 全部产金 2x！', 'gold');
   }
 
   private updateFX(dt: number, feverActive: boolean): void {
-    // Fever 5-wave Build Coin Bean Rain (10 beans total)
-    if (feverActive && this.feverRainWavesLeft > 0) {
-      this.feverRainTimer -= dt;
-      if (this.feverRainTimer <= 0) {
-        this.feverRainWavesLeft--;
-        this.feverRainTimer = 1.65;
-        for (let i = 0; i < 2; i++) {
-          const x = (Math.random() - 0.5) * 3.8;
-          const z = 0.8 + Math.random() * 1.8;
-          this.spawnSpecialVisual('fever_bean', x, 3.2 + i * 0.4, z);
-        }
-      }
-    }
-
-    // Reset fever meter once Fever finishes
     if (this.wasFeverActive && !feverActive) {
       useGameStore.setState({ fever: 0 });
     }
     this.wasFeverActive = feverActive;
 
-    // Spin M01..M04 Lv.3 Holographic Marquee topper
     if (this.machineVisuals?.topSignSpinner) {
       this.machineVisuals.topSignSpinner.rotation.y += dt * 1.8;
     }
 
-    // Shockwave rings
     for (let i = this.shockwaveRings.length - 1; i >= 0; i--) {
       const fx = this.shockwaveRings[i];
       fx.age += dt;
@@ -831,7 +784,6 @@ export class PusherGameController {
       }
     }
 
-    // Confetti particles
     for (let i = this.confetti.length - 1; i >= 0; i--) {
       const c = this.confetti[i];
       c.age += dt;
@@ -847,7 +799,6 @@ export class PusherGameController {
       }
     }
 
-    // Gentle idle spin on aim preview chip
     if (this.aimPreviewChip) {
       this.aimPreviewChip.rotation.y += dt * 1.6;
       this.aimPreviewChip.position.y = Math.sin(this.elapsedSec * 3.5) * 0.06;
@@ -901,8 +852,9 @@ export class PusherGameController {
     updateMaterialUniforms(this.elapsedSec);
 
     const state = useGameStore.getState();
+    // Keep 3D machine LIVE when `activeModal === 'builder'` so upgrades animate visibly in upper viewport!
     const pausedByModal =
-      state.activeModal !== 'none' ||
+      (state.activeModal !== 'none' && state.activeModal !== 'builder') ||
       Boolean(state.activeUnbox) ||
       Boolean(state.activeSocialEvent);
 
@@ -913,8 +865,8 @@ export class PusherGameController {
         this.hitStopTimer -= rawDt;
       } else {
         const { entityPairs, surfaceHits } = this.physics.step(rawDt, feverActive);
-        this.handleCollisions(entityPairs, surfaceHits);
-        this.checkDropOffsAndReplenish(rawDt);
+        this.handleCollisions(entityPairs, surfaceHits, feverActive);
+        this.checkDropOffs(feverActive);
       }
 
       if (this.comboResetTimer > 0) {

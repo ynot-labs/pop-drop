@@ -94,6 +94,13 @@ export interface ToastMessage {
   tone?: 'info' | 'gold' | 'pink' | 'mint';
 }
 
+export interface FloatingCoinPop {
+  id: string;
+  text: string;
+  xPercent: number; // 20..80 across bottom collector lip
+  tone: 'gold' | 'pink' | 'mint';
+}
+
 export interface PhysicsTuningOverride {
   pusherAmplitudeMult: number;
   pusherPeriodMult: number;
@@ -164,6 +171,7 @@ export interface GameState extends PersistedV2State {
   machineCompletedBanner: { machineId: MachineId; nextMachineId?: MachineId } | null;
   ftueSessionEndOpen: boolean;
   toasts: ToastMessage[];
+  floatingPops: FloatingCoinPop[];
   ddaActive: boolean;
   physicsOverride: PhysicsTuningOverride;
   upgradeFxSignal: { part: PartKey; level: number; at: number } | null;
@@ -235,6 +243,7 @@ export interface GameState extends PersistedV2State {
   toggleMute: () => void;
   pushToast: (text: string, tone?: ToastMessage['tone']) => void;
   dismissToast: (id: string) => void;
+  pushFloatingPop: (text: string, tone?: FloatingCoinPop['tone']) => void;
   setPhysicsOverride: (patch: Partial<PhysicsTuningOverride>) => void;
   getEraScale: () => number;
   resetSave: () => void;
@@ -395,6 +404,7 @@ export const useGameStore = create<GameState>()(
       machineCompletedBanner: null,
       ftueSessionEndOpen: false,
       toasts: [],
+      floatingPops: [],
       ddaActive: false,
       physicsOverride: { ...DEFAULT_PHYSICS_OVERRIDE },
       upgradeFxSignal: null,
@@ -1136,15 +1146,26 @@ export const useGameStore = create<GameState>()(
       pushToast: (text, tone = 'info') => {
         const id = `T-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
         set((s) => ({
-          toasts: [...s.toasts.slice(-3), { id, text, tone }],
+          toasts: [...s.toasts.slice(-1), { id, text, tone }],
         }));
         setTimeout(() => {
           get().dismissToast(id);
-        }, 3100);
+        }, 2600);
       },
 
       dismissToast: (id) => {
         set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+      },
+
+      pushFloatingPop: (text, tone = 'gold') => {
+        const id = `FP-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+        const xPercent = 24 + Math.random() * 52;
+        set((s) => ({
+          floatingPops: [...s.floatingPops.slice(-5), { id, text, xPercent, tone }],
+        }));
+        setTimeout(() => {
+          set((s) => ({ floatingPops: s.floatingPops.filter((p) => p.id !== id) }));
+        }, 800);
       },
 
       setPhysicsOverride: (patch) => {

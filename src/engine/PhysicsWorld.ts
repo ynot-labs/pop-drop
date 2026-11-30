@@ -16,8 +16,7 @@ export type BodyKind =
   | 'heavy_box'
   | 'event_block'
   | 'shield_token'
-  | 'gold_brick'
-  | 'fever_bean';
+  | 'gold_brick';
 
 export interface DynamicEntity {
   id: number;
@@ -47,12 +46,12 @@ export const TABLE_WIDTH = 6.2;
 export const TABLE_DEPTH = 7.8;
 export const PUSHER_WIDTH = 5.96;
 export const PUSHER_HEIGHT = 0.72;
-export const PUSHER_DEPTH = 3.1;
-export const PUSHER_BASE_Z = -2.15;
+export const PUSHER_DEPTH = 2.6;
+export const PUSHER_BASE_Z = -2.95;
 
-export const UPPER_DECK_DEPTH = 3.0;
-export const UPPER_PUSHER_DEPTH = 1.65;
-export const UPPER_PUSHER_BASE_Z = -3.15;
+export const UPPER_DECK_DEPTH = 2.8;
+export const UPPER_PUSHER_DEPTH = 1.5;
+export const UPPER_PUSHER_BASE_Z = -3.35;
 
 export function getPlinkoPegPositions(): Array<{ x: number; y: number; z: number }> {
   // 7 staggered bumper pegs across the tilted rear Plinko zone
@@ -344,7 +343,7 @@ export class PhysicsWorld {
     return this.sideRailLift;
   }
 
-  /** Layer 1: Spawn Mergeable Vinyl Chip (low COM rounded puck, CCD enabled) */
+  /** Layer 1: Spawn Mergeable Vinyl Chip (high-stability flat-deck puck, CCD enabled) */
   public spawnChip(
     colorIndex: number,
     tier: ChipTier,
@@ -352,14 +351,14 @@ export class PhysicsWorld {
   ): DynamicEntity {
     const spec = CHIP_TIERS[tier];
     const h = 0.24 + (tier - 1) * 0.04;
-    const damping = MACHINES_CONFIG[this.machineId].physics.linearDamping;
+    const machineDamp = MACHINES_CONFIG[this.machineId].physics.linearDamping;
 
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y, pos.z)
         .setCcdEnabled(true)
-        .setLinearDamping(damping + 0.14)
-        .setAngularDamping(1.1),
+        .setLinearDamping(Math.max(DECK_BALANCE.chipLinearDamping, machineDamp))
+        .setAngularDamping(DECK_BALANCE.chipAngularDamping),
     );
 
     const col = this.world.createCollider(
@@ -371,11 +370,11 @@ export class PhysicsWorld {
       body,
     );
 
-    // Bias center of mass slightly downward so chips slide & stack without flipping erratically
+    // Low center of mass so chips sit flat & stable with zero self-jitter
     body.setAdditionalMassProperties(
       spec.mass * 0.25,
-      { x: 0, y: -h * 0.22, z: 0 },
-      { x: 0.12, y: 0.1, z: 0.12 },
+      { x: 0, y: -h * 0.24, z: 0 },
+      { x: 0.14, y: 0.12, z: 0.14 },
       { x: 0, y: 0, z: 0, w: 1 },
       true,
     );
@@ -394,24 +393,24 @@ export class PhysicsWorld {
     return entity;
   }
 
-  /** Layer 2: Heavy Boss Physical Blind Box (mass 2.8, friction 0.34, 1.35x size) */
+  /** Layer 2: Heavy Boss Physical Blind Box (mass 2.8, friction 0.48, 1.35x size) */
   public spawnHeavyBlindBox(pos: { x: number; y: number; z: number }): DynamicEntity {
     const sc = DECK_BALANCE.heavyBox.scaleMultiplier;
-    const damping = MACHINES_CONFIG[this.machineId].physics.linearDamping;
+    const machineDamp = MACHINES_CONFIG[this.machineId].physics.linearDamping;
 
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y, pos.z)
         .setCcdEnabled(true)
-        .setLinearDamping(damping + 0.22)
-        .setAngularDamping(0.95),
+        .setLinearDamping(Math.max(0.45, machineDamp))
+        .setAngularDamping(0.85),
     );
 
     const col = this.world.createCollider(
       RAPIER.ColliderDesc.cuboid(0.38 * sc, 0.44 * sc, 0.38 * sc)
         .setMass(DECK_BALANCE.heavyBox.mass)
         .setFriction(DECK_BALANCE.heavyBox.friction)
-        .setRestitution(0.12)
+        .setRestitution(0.08)
         .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
       body,
     );
@@ -428,19 +427,19 @@ export class PhysicsWorld {
     return entity;
   }
 
-  /** Layer 3: Visit Event Block / Shield Token / Gold Brick / Fever Bean */
+  /** Layer 3: Visit Event Block / Shield Token / Gold Brick */
   public spawnSpecialBlock(
-    kind: 'event_block' | 'shield_token' | 'gold_brick' | 'fever_bean',
+    kind: 'event_block' | 'shield_token' | 'gold_brick',
     pos: { x: number; y: number; z: number },
     forcedEvent?: 'graffiti' | 'sweep',
   ): DynamicEntity {
-    const damping = MACHINES_CONFIG[this.machineId].physics.linearDamping;
+    const machineDamp = MACHINES_CONFIG[this.machineId].physics.linearDamping;
     const body = this.world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y, pos.z)
         .setCcdEnabled(true)
-        .setLinearDamping(damping + 0.16)
-        .setAngularDamping(0.85),
+        .setLinearDamping(Math.max(0.38, machineDamp))
+        .setAngularDamping(0.65),
     );
 
     let desc: RAPIER.ColliderDesc;
@@ -450,26 +449,20 @@ export class PhysicsWorld {
       mass = 1.5;
       desc = RAPIER.ColliderDesc.cuboid(0.36, 0.36, 0.36)
         .setMass(mass)
-        .setFriction(0.26)
-        .setRestitution(0.2);
+        .setFriction(0.42)
+        .setRestitution(0.14);
     } else if (kind === 'shield_token') {
       mass = 1.2;
       desc = RAPIER.ColliderDesc.cylinder(0.14, 0.38)
         .setMass(mass)
-        .setFriction(0.24)
-        .setRestitution(0.24);
-    } else if (kind === 'gold_brick') {
+        .setFriction(0.42)
+        .setRestitution(0.16);
+    } else {
       mass = 1.8;
       desc = RAPIER.ColliderDesc.cuboid(0.43, 0.17, 0.24)
         .setMass(mass)
-        .setFriction(0.28)
-        .setRestitution(0.16);
-    } else {
-      mass = 0.5;
-      desc = RAPIER.ColliderDesc.cylinder(0.05, 0.24)
-        .setMass(mass)
-        .setFriction(0.22)
-        .setRestitution(0.28);
+        .setFriction(0.44)
+        .setRestitution(0.12);
     }
 
     const col = this.world.createCollider(

@@ -450,7 +450,7 @@ export class MachineBuilder {
       }),
     );
     railBar.rotation.z = Math.PI / 2;
-    railBar.position.set(0, 3.95, -0.35);
+    railBar.position.set(0, 3.95, -0.85);
     dropRailGroup.add(railBar);
 
     if (dLv >= 2) {
@@ -463,14 +463,14 @@ export class MachineBuilder {
             emissiveIntensity: 0.45,
           }),
         );
-        cap.position.set(side * (TABLE_WIDTH / 2 - 0.12), 3.95, -0.35);
+        cap.position.set(side * (TABLE_WIDTH / 2 - 0.12), 3.95, -0.85);
         dropRailGroup.add(cap);
       });
     }
     if (graffiti.dropRail) {
       const decal = createGraffitiDecalMesh(graffiti.dropRail);
       decal.scale.setScalar(0.72);
-      decal.position.set(0, 4.15, -0.2);
+      decal.position.set(0, 4.15, -0.7);
       dropRailGroup.add(decal);
     }
     root.add(dropRailGroup);
