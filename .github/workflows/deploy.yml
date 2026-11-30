@@ -1,8 +1,8 @@
-name: Deploy POP DROP to GitHub Pages
+name: Deploy POP DROP (V1 + V2) to GitHub Pages
 
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'v2']
   workflow_dispatch:
 
 permissions:
@@ -18,23 +18,48 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout main (V1)
         uses: actions/checkout@v4
+        with:
+          ref: main
+          path: v1-src
+
+      - name: Checkout v2 (V2.0)
+        uses: actions/checkout@v4
+        with:
+          ref: v2
+          path: v2-src
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: 'npm'
-      - name: Install dependencies
-        run: npm install --no-audit --no-fund
-      - name: Build
-        run: npm run build
+
+      - name: Build V1 (root /)
+        working-directory: v1-src
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Build V2 (/v2/)
+        working-directory: v2-src
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Assemble Pages bundle
+        run: |
+          mkdir -p site/v2
+          cp -r v1-src/dist/* site/
+          cp -r v2-src/dist/* site/v2/
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: './dist'
+          path: './site'
 
   deploy:
     environment:
