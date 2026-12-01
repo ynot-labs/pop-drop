@@ -8,6 +8,7 @@ export interface AIShopkeeper {
   name: string;
   title: string;
   avatarEmoji: string;
+  avatarUrl?: string;
   avatarBg: string;
   machineId: MachineId;
   parts: Record<PartKey, number>;
@@ -21,6 +22,7 @@ export const AI_SHOPKEEPERS: AIShopkeeper[] = [
     name: '熬夜设计师阿布',
     title: '星糖主理人',
     avatarEmoji: '🎨',
+    avatarUrl: './assets/avatar_abu.jpg',
     avatarBg: '#FFB4A2',
     machineId: 'M01',
     parts: { pusherBar: 2, sideRails: 2, dropRail: 1, backWall: 2, topSign: 1 },
@@ -32,6 +34,7 @@ export const AI_SHOPKEEPERS: AIShopkeeper[] = [
     name: '甜品屋主布丁猫',
     title: '焦糖补货官',
     avatarEmoji: '🍮',
+    avatarUrl: './assets/avatar_pudding.jpg',
     avatarBg: '#FDE68A',
     machineId: 'M02',
     parts: { pusherBar: 2, sideRails: 1, dropRail: 2, backWall: 2, topSign: 2 },
@@ -43,6 +46,7 @@ export const AI_SHOPKEEPERS: AIShopkeeper[] = [
     name: '星际手办狂魔',
     title: '液银收藏家',
     avatarEmoji: '🛸',
+    avatarUrl: './assets/avatar_astro.jpg',
     avatarBg: '#93C5FD',
     machineId: 'M04',
     parts: { pusherBar: 3, sideRails: 3, dropRail: 2, backWall: 3, topSign: 3 },

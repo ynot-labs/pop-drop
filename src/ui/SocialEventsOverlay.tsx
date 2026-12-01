@@ -197,10 +197,18 @@ const GraffitiPrankView: React.FC<{ event: ActiveSocialEvent }> = ({ event }) =>
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div
-            className="flex h-10 w-10 items-center justify-center rounded-2xl text-xl shadow"
+            className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-2xl text-xl shadow ring-2 ring-white/50"
             style={{ backgroundColor: event.target.avatarBg }}
           >
-            {event.target.avatarEmoji}
+            {event.target.avatarUrl ? (
+              <img
+                src={event.target.avatarUrl}
+                alt={event.target.name}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              event.target.avatarEmoji
+            )}
           </div>
           <div>
             <div className="flex items-center gap-1.5">
@@ -366,10 +374,18 @@ const WarehouseSweepView: React.FC<{ event: ActiveSocialEvent }> = ({ event }) =
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2.5">
           <div
-            className="flex h-10 w-10 items-center justify-center rounded-2xl text-xl shadow"
+            className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-2xl text-xl shadow ring-2 ring-white/50"
             style={{ backgroundColor: event.target.avatarBg }}
           >
-            {event.target.avatarEmoji}
+            {event.target.avatarUrl ? (
+              <img
+                src={event.target.avatarUrl}
+                alt={event.target.name}
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              event.target.avatarEmoji
+            )}
           </div>
           <div>
             <div className="text-sm font-black">📦 {event.target.name} · 潮玩快递补货仓</div>

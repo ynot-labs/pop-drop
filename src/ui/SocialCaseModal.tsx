@@ -322,10 +322,18 @@ export const SocialCaseModal: React.FC = () => {
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <div
-                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-lg shadow-inner"
+                        className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl text-lg shadow-inner ring-1 ring-white"
                         style={{ backgroundColor: sk.avatarBg }}
                       >
-                        {sk.avatarEmoji}
+                        {sk.avatarUrl ? (
+                          <img
+                            src={sk.avatarUrl}
+                            alt={sk.name}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          sk.avatarEmoji
+                        )}
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">

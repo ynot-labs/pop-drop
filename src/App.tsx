@@ -10,6 +10,7 @@ import {
 } from './social/ViralManager';
 import { useGameStore } from './store/useGameStore';
 import { HUD } from './ui/HUD';
+import { FtueOverlay } from './ui/FtueOverlay';
 import { UnboxOverlay } from './ui/UnboxOverlay';
 import { ShowcaseModal } from './ui/ShowcaseModal';
 import { MachineUpgradeDrawer } from './ui/MachineUpgradeDrawer';
@@ -116,6 +117,9 @@ export const App: React.FC = () => {
 
       {/* V2 Progressive Glassmorphic HUD */}
       <HUD />
+
+      {/* 4-Layer Interactive FTUE Spotlight & Animated Hand Guide */}
+      <FtueOverlay />
 
       {/* 3D Tactile Shake-to-Unbox Overlay */}
       <UnboxOverlay />

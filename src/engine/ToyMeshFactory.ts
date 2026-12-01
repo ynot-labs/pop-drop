@@ -771,62 +771,20 @@ export function createToyMesh(toy: ToyConfig, options: CreateToyMeshOptions = {}
 /**
  * Procedural collectible Blind Box mesh (normal pastel / Golden Super Box / SSR Bonus)
  */
-let boxLabelTexNormal: THREE.CanvasTexture | null = null;
-let boxLabelTexGold: THREE.CanvasTexture | null = null;
+let boxLabelTexNormal: THREE.Texture | null = null;
+let boxLabelTexGold: THREE.Texture | null = null;
+const textureLoader = new THREE.TextureLoader();
 
-function getBoxTexture(isGolden: boolean): THREE.CanvasTexture {
+function getBoxTexture(isGolden: boolean): THREE.Texture {
   if (!isGolden && boxLabelTexNormal) return boxLabelTexNormal;
   if (isGolden && boxLabelTexGold) return boxLabelTexGold;
 
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-
-  const grad = ctx.createLinearGradient(0, 0, 256, 256);
-  if (isGolden) {
-    grad.addColorStop(0, '#FFF3B0');
-    grad.addColorStop(0.5, '#F59E0B');
-    grad.addColorStop(1, '#FDE047');
-  } else {
-    grad.addColorStop(0, '#FFE4EE');
-    grad.addColorStop(0.55, '#F3D8FF');
-    grad.addColorStop(1, '#D8F3FF');
-  }
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Pastel border
-  ctx.strokeStyle = isGolden ? '#FFFBEB' : '#FFFFFF';
-  ctx.lineWidth = 14;
-  ctx.strokeRect(12, 12, 232, 232);
-
-  // Perforated tear strip across top
-  ctx.strokeStyle = isGolden ? '#B45309' : '#FF6B9D';
-  ctx.lineWidth = 4;
-  ctx.setLineDash([10, 8]);
-  ctx.beginPath();
-  ctx.moveTo(22, 54);
-  ctx.lineTo(234, 54);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Center emblem
-  ctx.fillStyle = isGolden ? '#78350F' : '#5B216B';
-  ctx.font = 'bold 28px "PingFang SC", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText(isGolden ? 'SUPER' : 'POP DROP', 128, 122);
-
-  ctx.fillStyle = isGolden ? '#B45309' : '#FF5D8F';
-  ctx.font = 'bold 58px sans-serif';
-  ctx.fillText(isGolden ? '★' : '?', 128, 190);
-
-  ctx.fillStyle = isGolden ? '#78350F' : '#7C6599';
-  ctx.font = 'bold 18px sans-serif';
-  ctx.fillText('SERIES 01 · ASTRO CANDY', 128, 226);
-
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = textureLoader.load(
+    isGolden ? './assets/box_wrap_gold.jpg' : './assets/box_wrap_normal.jpg',
+  );
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+
   if (isGolden) boxLabelTexGold = tex;
   else boxLabelTexNormal = tex;
   return tex;
@@ -879,54 +837,24 @@ export function createHeavyBlindBoxMesh(): THREE.Group {
   return mesh;
 }
 
-const chipTopTexCache = new Map<string, THREE.CanvasTexture>();
+const chipTopTexCache = new Map<number, THREE.Texture>();
 
-function getChipStampTexture(colorIndex: number, tier: ChipTier): THREE.CanvasTexture {
-  const key = `${colorIndex}-${tier}`;
-  const cached = chipTopTexCache.get(key);
+function getChipStampTexture(colorIndex: number): THREE.Texture {
+  const idx = colorIndex % CHIP_COLORS.length;
+  const cached = chipTopTexCache.get(idx);
   if (cached) return cached;
 
-  const style = CHIP_COLORS[colorIndex % CHIP_COLORS.length];
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const ctx = canvas.getContext('2d')!;
-
-  const grad = ctx.createRadialGradient(128, 108, 16, 128, 128, 126);
-  grad.addColorStop(0, '#FFFFFF');
-  grad.addColorStop(0.42, style.baseHex);
-  grad.addColorStop(1, style.accentHex);
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 256, 256);
-
-  // Cute outer ring
-  ctx.strokeStyle = tier >= 3 ? '#FFD166' : '#FFFFFF';
-  ctx.lineWidth = tier === 4 ? 18 : 12;
-  ctx.beginPath();
-  ctx.arc(128, 128, 106, 0, Math.PI * 2);
-  ctx.stroke();
-
-  // Center stamped icon & tier pips
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = 'bold 84px sans-serif';
-  ctx.fillStyle = '#2F243A';
-  ctx.fillText(style.symbol, 128, 118);
-
-  // Tier stars along bottom rim
-  ctx.font = 'bold 34px sans-serif';
-  ctx.fillStyle = tier >= 3 ? '#78350F' : '#FFFFFF';
-  ctx.fillText('★'.repeat(tier), 128, 198);
-
-  const tex = new THREE.CanvasTexture(canvas);
+  const style = CHIP_COLORS[idx];
+  const tex = textureLoader.load(style.iconUrl);
   tex.colorSpace = THREE.SRGBColorSpace;
-  chipTopTexCache.set(key, tex);
+  tex.anisotropy = 4;
+  chipTopTexCache.set(idx, tex);
   return tex;
 }
 
 /**
  * V2.0 Mergeable Vinyl Chip (4 pastel colors × Lv.1..Lv.4)
- * Low-profile rounded vinyl puck/capsule that stacks & pushes cleanly.
+ * Uses bespoke studio glossy candy emblem textures + progressive metallic/glowing tier rings.
  */
 export function createVinylChipMesh(colorIndex: number, tier: ChipTier): THREE.Group {
   const style = CHIP_COLORS[colorIndex % CHIP_COLORS.length];
@@ -935,20 +863,20 @@ export function createVinylChipMesh(colorIndex: number, tier: ChipTier): THREE.G
   const h = 0.24 + (tier - 1) * 0.04;
 
   const group = new THREE.Group();
-  const topTex = getChipStampTexture(colorIndex, tier);
+  const topTex = getChipStampTexture(colorIndex);
 
   const sideMat = new THREE.MeshStandardMaterial({
     color: style.baseHex,
-    roughness: tier === 1 ? 0.52 : tier === 2 ? 0.28 : tier === 3 ? 0.16 : 0.08,
-    metalness: tier === 1 ? 0.02 : tier === 2 ? 0.08 : tier === 3 ? 0.35 : 0.72,
-    envMapIntensity: 0.9 + tier * 0.2,
+    roughness: tier === 1 ? 0.45 : tier === 2 ? 0.26 : tier === 3 ? 0.14 : 0.08,
+    metalness: tier === 1 ? 0.04 : tier === 2 ? 0.12 : tier === 3 ? 0.42 : 0.78,
+    envMapIntensity: 0.95 + tier * 0.22,
   });
 
   const topMat = new THREE.MeshStandardMaterial({
     map: topTex,
-    roughness: tier >= 3 ? 0.12 : 0.25,
-    metalness: tier === 4 ? 0.35 : 0.05,
-    envMapIntensity: 1.15,
+    roughness: tier >= 3 ? 0.1 : 0.2,
+    metalness: tier === 4 ? 0.28 : 0.04,
+    envMapIntensity: 1.2,
   });
 
   const body = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.96, r, h, 24), [
@@ -960,18 +888,35 @@ export function createVinylChipMesh(colorIndex: number, tier: ChipTier): THREE.G
   body.receiveShadow = true;
   group.add(body);
 
-  // Beveled top rim ring for tactile Pop Mart vinyl finish
+  // Beveled top rim ring (gold/glowing on Lv.3–Lv.4!)
   const rimMat = new THREE.MeshStandardMaterial({
     color: tier >= 3 ? '#FFD166' : style.accentHex,
     emissive: tier >= 3 ? '#F59E0B' : style.accentHex,
-    emissiveIntensity: tier === 4 ? 0.55 : tier === 3 ? 0.28 : 0.08,
-    roughness: 0.2,
-    metalness: tier >= 3 ? 0.7 : 0.1,
+    emissiveIntensity: tier === 4 ? 0.65 : tier === 3 ? 0.35 : tier === 2 ? 0.15 : 0.05,
+    roughness: 0.16,
+    metalness: tier >= 3 ? 0.78 : 0.12,
   });
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.94, 0.032, 10, 24), rimMat);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(r * 0.95, 0.036, 10, 24), rimMat);
   rim.rotation.x = Math.PI / 2;
-  rim.position.y = h / 2 - 0.015;
+  rim.position.y = h / 2 - 0.014;
   group.add(rim);
+
+  // Extra floating golden tier stars around Lv.3 & Lv.4 chips for unmistakable tier hierarchy
+  if (tier >= 2) {
+    const pipMat = new THREE.MeshStandardMaterial({
+      color: tier >= 3 ? '#FFD166' : '#FFFFFF',
+      emissive: tier >= 3 ? '#F59E0B' : style.accentHex,
+      emissiveIntensity: 0.5,
+      metalness: 0.6,
+      roughness: 0.15,
+    });
+    for (let i = 0; i < tier; i++) {
+      const a = (i / tier) * Math.PI * 2;
+      const pip = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), pipMat);
+      pip.position.set(Math.cos(a) * (r * 0.84), h / 2 + 0.025, Math.sin(a) * (r * 0.84));
+      group.add(pip);
+    }
+  }
 
   return group;
 }

@@ -65,6 +65,10 @@ export class PusherGameController {
   private aimGroup!: THREE.Group;
   private aimPreviewChip: THREE.Object3D | null = null;
   private aimPreviewKey = '';
+  private ftueBeaconGroup!: THREE.Group;
+  private ftueTargetRing!: THREE.Mesh;
+  private ftueDropArrow!: THREE.Mesh;
+  private ftueBoxHalo!: THREE.Mesh;
   private aimX = 0;
   private isPointerDown = false;
   private lastDropTime = 0;
@@ -110,10 +114,12 @@ export class PusherGameController {
 
     this.rebuildMachineVisuals();
     this.buildAimRig();
+    this.buildFtueBeacons();
 
     // Initial board is spawned ONCE on fresh start (never auto-refilled!)
     if (initial.totalDrops === 0 && initial.activeMachineId === 'M01') {
       this.populateFtueBoard();
+      this.studio.playIntroReveal();
     } else {
       this.populateStandardBoard();
     }
@@ -236,6 +242,54 @@ export class PusherGameController {
     this.aimGroup.add(ring);
 
     this.studio.scene.add(this.aimGroup);
+  }
+
+  /** Layer A: 3D World-Space FTUE Target Ring, Bobbing Drop Arrow & Boss Blind-Box Halo */
+  private buildFtueBeacons(): void {
+    this.ftueBeaconGroup = new THREE.Group();
+
+    this.ftueTargetRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.42, 0.56, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#FF477E',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.ftueTargetRing.rotation.x = -Math.PI / 2;
+    this.ftueTargetRing.position.set(0, 0.08, 0.22);
+    this.ftueBeaconGroup.add(this.ftueTargetRing);
+
+    this.ftueDropArrow = new THREE.Mesh(
+      new THREE.ConeGeometry(0.22, 0.48, 12),
+      new THREE.MeshStandardMaterial({
+        color: '#FF5D8F',
+        emissive: '#FF5D8F',
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+      }),
+    );
+    this.ftueDropArrow.rotation.x = Math.PI; // points downward
+    this.ftueDropArrow.position.set(0, 1.55, -0.85);
+    this.ftueBeaconGroup.add(this.ftueDropArrow);
+
+    this.ftueBoxHalo = new THREE.Mesh(
+      new THREE.RingGeometry(0.68, 0.86, 32),
+      new THREE.MeshBasicMaterial({
+        color: '#FFD166',
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.ftueBoxHalo.rotation.x = -Math.PI / 2;
+    this.ftueBoxHalo.position.set(0, 0.09, FTUE_INITIAL_BOARD.heavyBox.z);
+    this.ftueBeaconGroup.add(this.ftueBoxHalo);
+
+    this.studio.scene.add(this.ftueBeaconGroup);
   }
 
   private refreshAimPreview(colorIndex: number, tier: 1 | 2): void {
@@ -378,7 +432,10 @@ export class PusherGameController {
 
     const isBlockedByUI = () => {
       const s = useGameStore.getState();
+      const ftueBlocking =
+        s.ftueStep === 'FTUE_02_TAP_FIRST_UNBOX' || s.ftueStep === 'FTUE_03_FIRST_UPGRADE';
       return (
+        ftueBlocking ||
         s.activeModal !== 'none' ||
         Boolean(s.activeUnbox) ||
         Boolean(s.activeSocialEvent) ||
@@ -440,7 +497,19 @@ export class PusherGameController {
     const dropZ = this.getDropZ() + (Math.random() - 0.5) * 0.08;
     const dropY = this.currentMachineId === 'M02' ? 3.55 : DROP_Y;
 
-    this.spawnChipVisual(res.chip.colorIndex, res.chip.tier, this.aimX, dropY, dropZ, false);
+    // Gentle FTUE Aim Assist for Drops 1 & 2 so first tap reliably triggers thrilling Lv.2 merge!
+    let dropX = this.aimX;
+    if (res.dropNumber === 1 && Math.abs(dropX - 0.0) <= 1.25) {
+      dropX = 0.0;
+      this.aimX = 0.0;
+      this.aimGroup.position.x = 0.0;
+    } else if (res.dropNumber === 2 && Math.abs(dropX - -0.78) <= 1.15) {
+      dropX = -0.78;
+      this.aimX = -0.78;
+      this.aimGroup.position.x = -0.78;
+    }
+
+    this.spawnChipVisual(res.chip.colorIndex, res.chip.tier, dropX, dropY, dropZ, false);
     soundSynth.playDropRelease();
     platformAdapter.haptic('light');
 
@@ -802,6 +871,32 @@ export class PusherGameController {
     if (this.aimPreviewChip) {
       this.aimPreviewChip.rotation.y += dt * 1.6;
       this.aimPreviewChip.position.y = Math.sin(this.elapsedSec * 3.5) * 0.06;
+    }
+
+    // Animate 3D FTUE World-Space Beacons during Drops 0 & 1
+    if (this.ftueBeaconGroup) {
+      const step = useGameStore.getState().ftueStep;
+      const showBeacon =
+        this.currentMachineId === 'M01' &&
+        (step === 'FTUE_00_AIM_FIRST_DROP' || step === 'FTUE_01_SECOND_MERGE_FOR_BOX');
+      this.ftueBeaconGroup.visible = showBeacon;
+      if (showBeacon) {
+        const isFirst = step === 'FTUE_00_AIM_FIRST_DROP';
+        const tx = isFirst ? 0.0 : -0.78;
+        const tz = isFirst ? 0.22 : 0.32;
+        const pulse = 1 + Math.sin(this.elapsedSec * 5.2) * 0.16;
+
+        this.ftueTargetRing.position.set(tx, 0.08, tz);
+        this.ftueTargetRing.scale.setScalar(pulse);
+        (this.ftueTargetRing.material as THREE.MeshBasicMaterial).color.set(
+          isFirst ? '#FF477E' : '#2EC4B6',
+        );
+
+        this.ftueDropArrow.position.set(tx, 1.55 + Math.sin(this.elapsedSec * 6.0) * 0.22, -0.85);
+        this.ftueDropArrow.rotation.y += dt * 2.2;
+
+        this.ftueBoxHalo.scale.setScalar(1 + Math.sin(this.elapsedSec * 4.0) * 0.12);
+      }
     }
   }
 

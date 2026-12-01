@@ -98,6 +98,7 @@ export class StudioScene {
   private container: HTMLElement;
   private baseCamPos = new THREE.Vector3(0, 9.2, 10.6);
   private baseCamLook = new THREE.Vector3(0, 0.4, 0.5);
+  private introProgress = 1; // < 1 plays smooth 0.85s FTUE intro camera push-out from front box
   private trauma = 0;
   private shakeClock = 0;
   private resizeObserver: ResizeObserver;
@@ -245,12 +246,19 @@ export class StudioScene {
     this.applyCameraTransform(0);
   }
 
+  public playIntroReveal(): void {
+    this.introProgress = 0;
+  }
+
   public addTrauma(amount: number): void {
     this.trauma = Math.min(1.0, this.trauma + amount);
   }
 
   public update(dt: number): void {
     this.shakeClock += dt;
+    if (this.introProgress < 1) {
+      this.introProgress = Math.min(1, this.introProgress + dt / 0.9);
+    }
     if (this.trauma > 0) {
       this.trauma = Math.max(0, this.trauma - dt * 2.1);
     }
@@ -263,16 +271,20 @@ export class StudioScene {
     const oy = shake * 0.24 * Math.cos(t * 1.47);
     const oz = shake * 0.12 * Math.sin(t * 0.91);
 
-    this.camera.position.set(
-      this.baseCamPos.x + ox,
-      this.baseCamPos.y + oy,
-      this.baseCamPos.z + oz,
-    );
-    this.camera.lookAt(
-      this.baseCamLook.x + ox * 0.35,
-      this.baseCamLook.y + oy * 0.35,
-      this.baseCamLook.z,
-    );
+    // Smooth cubic ease-out from dramatic front-box close-up to full pusher view
+    const ease = 1 - Math.pow(1 - this.introProgress, 3);
+    const introStartPos = new THREE.Vector3(0, 5.2, 7.2);
+    const introStartLook = new THREE.Vector3(0, 0.5, 2.75);
+
+    const cx = THREE.MathUtils.lerp(introStartPos.x, this.baseCamPos.x, ease);
+    const cy = THREE.MathUtils.lerp(introStartPos.y, this.baseCamPos.y, ease);
+    const cz = THREE.MathUtils.lerp(introStartPos.z, this.baseCamPos.z, ease);
+    const lx = THREE.MathUtils.lerp(introStartLook.x, this.baseCamLook.x, ease);
+    const ly = THREE.MathUtils.lerp(introStartLook.y, this.baseCamLook.y, ease);
+    const lz = THREE.MathUtils.lerp(introStartLook.z, this.baseCamLook.z, ease);
+
+    this.camera.position.set(cx + ox, cy + oy, cz + oz);
+    this.camera.lookAt(lx + ox * 0.35, ly + oy * 0.35, lz);
   }
 
   public render(): void {

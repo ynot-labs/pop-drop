@@ -213,6 +213,7 @@ export const MachineUpgradeDrawer: React.FC = () => {
                   ) : (
                     <button
                       type="button"
+                      data-ftue-target={pk === 'pusherBar' && lv === 0 ? 'buildPusherLv1' : undefined}
                       onClick={() => handleUpgrade(pk)}
                       disabled={!canAfford}
                       className={`rounded-xl px-3 py-1.5 text-[11px] font-black transition active:scale-95 ${

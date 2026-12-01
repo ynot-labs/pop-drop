@@ -54,13 +54,14 @@ export interface ChipColorStyle {
   baseHex: string;
   accentHex: string;
   symbol: string;
+  iconUrl: string;
 }
 
 export const CHIP_COLORS: ChipColorStyle[] = [
-  { index: 0, id: 'strawberry', name: '草莓粉块', baseHex: '#FF9EBB', accentHex: '#FF5D8F', symbol: '🍓' },
-  { index: 1, id: 'matcha', name: '抹茶薄荷', baseHex: '#95EED8', accentHex: '#2EC4B6', symbol: '🍀' },
-  { index: 2, id: 'blueberry', name: '蓝莓苏打', baseHex: '#93C5FD', accentHex: '#6366F1', symbol: '🫐' },
-  { index: 3, id: 'lemon', name: '芝士柠檬', baseHex: '#FDE68A', accentHex: '#F59E0B', symbol: '⭐' },
+  { index: 0, id: 'strawberry', name: '草莓粉块', baseHex: '#FF9EBB', accentHex: '#FF5D8F', symbol: '🍓', iconUrl: './assets/chip_strawberry.jpg' },
+  { index: 1, id: 'matcha', name: '抹茶薄荷', baseHex: '#95EED8', accentHex: '#2EC4B6', symbol: '🍀', iconUrl: './assets/chip_matcha.jpg' },
+  { index: 2, id: 'blueberry', name: '蓝莓苏打', baseHex: '#93C5FD', accentHex: '#6366F1', symbol: '🫐', iconUrl: './assets/chip_blueberry.jpg' },
+  { index: 3, id: 'lemon', name: '芝士柠檬', baseHex: '#FDE68A', accentHex: '#F59E0B', symbol: '⭐', iconUrl: './assets/chip_lemon.jpg' },
 ];
 
 export interface MachinePhysicsConfig {

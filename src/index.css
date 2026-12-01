@@ -88,3 +88,37 @@
   animation: floatFadeOut 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
   text-shadow: 0 2px 6px rgba(32, 18, 56, 0.45);
 }
+
+@keyframes handSlideTap {
+  0%, 100% {
+    transform: translate(-26px, 0px) scale(1);
+  }
+  35% {
+    transform: translate(26px, 0px) scale(1);
+  }
+  50% {
+    transform: translate(0px, 6px) scale(0.88);
+  }
+  65% {
+    transform: translate(0px, -2px) scale(1.04);
+  }
+}
+
+.ftue-hand-slide {
+  animation: handSlideTap 2.1s ease-in-out infinite;
+}
+
+@keyframes rippleExpand {
+  0% {
+    transform: scale(0.6);
+    opacity: 0.9;
+  }
+  100% {
+    transform: scale(2.0);
+    opacity: 0;
+  }
+}
+
+.ftue-ripple {
+  animation: rippleExpand 1.4s ease-out infinite;
+}

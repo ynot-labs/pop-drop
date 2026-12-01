@@ -1,17 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
-  Coins,
   Flame,
   Gift,
   Grid2x2,
   Hammer,
-  Shield,
   Sparkles,
   SprayCan,
   Users,
   Volume2,
   VolumeX,
-  Wallet,
 } from 'lucide-react';
 import {
   CHIP_COLORS,
@@ -103,7 +100,12 @@ export const HUD: React.FC = () => {
   const currStyle = CHIP_COLORS[currentChip.colorIndex];
   const nextStyle = CHIP_COLORS[nextChip.colorIndex];
 
-  const activeBubble = ftueStep !== 'FTUE_COMPLETE' ? FTUE_BUBBLES[ftueStep] : null;
+  const activeBubble =
+    ftueStep === 'FTUE_04_FIRST_GRAFFITI' ||
+    ftueStep === 'FTUE_05_FIRST_SHIELD' ||
+    ftueStep === 'FTUE_06_FIRST_SWEEP'
+      ? FTUE_BUBBLES[ftueStep]
+      : null;
   const latestToast = toasts.length > 0 ? toasts[toasts.length - 1] : null;
 
   const handleAdTokens = async () => {
@@ -134,9 +136,11 @@ export const HUD: React.FC = () => {
               <div className="flex flex-wrap items-center gap-1.5">
                 {/* Drop Tokens */}
                 <div className="glass-panel flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 shadow-pill sm:px-2.5">
-                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-amber-300 to-orange-400 text-white">
-                    <Coins className="h-3.5 w-3.5" />
-                  </div>
+                  <img
+                    src="./assets/icon_token.jpg"
+                    alt="兑换币"
+                    className="h-6 w-6 shrink-0 rounded-full object-cover shadow-sm ring-1 ring-white"
+                  />
                   <div className="leading-tight">
                     <div className="flex items-baseline gap-0.5">
                       <span className="text-sm font-black text-[#2F243A] tabular-nums">{tokens}</span>
@@ -159,8 +163,12 @@ export const HUD: React.FC = () => {
                 </div>
 
                 {/* Build Coins */}
-                <div className="glass-panel flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-1.5 shadow-pill sm:px-2.5">
-                  <Wallet className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
+                <div className="glass-panel flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 shadow-pill sm:px-2.5">
+                  <img
+                    src="./assets/icon_buildcoin.jpg"
+                    alt="建设金"
+                    className="h-5 w-5 shrink-0 rounded-full object-cover shadow-sm ring-1 ring-white"
+                  />
                   <span className="text-xs font-black text-[#2F243A] tabular-nums">
                     {buildCoins.toLocaleString()}
                   </span>
@@ -172,7 +180,11 @@ export const HUD: React.FC = () => {
                 {showShieldAndFever && (
                   <>
                     <div className="glass-panel flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-extrabold text-[#0F766E] shadow-sm">
-                      <Shield className="h-3 w-3 shrink-0 text-[#2EC4B6]" />
+                      <img
+                        src="./assets/icon_shield.jpg"
+                        alt="防尘罩"
+                        className="h-4 w-4 shrink-0 rounded-full object-cover"
+                      />
                       <span>{shields}/3</span>
                     </div>
                     <div className="glass-panel flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 shadow-sm">
@@ -204,6 +216,7 @@ export const HUD: React.FC = () => {
               {showShowcaseBtn && (
                 <button
                   type="button"
+                  data-ftue-target="showcaseBtn"
                   onClick={() => {
                     soundSynth.playUiTap();
                     setActiveModal('showcase');
@@ -244,18 +257,15 @@ export const HUD: React.FC = () => {
             </div>
           </div>
 
-          {/* Top-Center Compact Current / Next Chip Queue */}
+          {/* Top-Center Compact Current / Next Chip Queue (Bespoke Glossy Candy Emblem Art) */}
           <div className="glass-panel pointer-events-auto mx-auto flex shrink-0 items-center gap-1.5 rounded-2xl px-2.5 py-1 shadow-pill sm:mx-0">
             <div className="flex items-center gap-1.5">
               <span className="text-[9px] font-extrabold text-[#7C6599]">当前</span>
-              <div
-                className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white text-sm shadow"
-                style={{
-                  background: `radial-gradient(circle at 35% 30%, #FFFFFF, ${currStyle.baseHex} 45%, ${currStyle.accentHex})`,
-                }}
-              >
-                <span>{currStyle.symbol}</span>
-              </div>
+              <img
+                src={currStyle.iconUrl}
+                alt={currStyle.name}
+                className="h-7 w-7 rounded-full border-2 border-white object-cover shadow"
+              />
               <span className="text-[9px] font-black text-[#FF5D8F]">Lv.{currentChip.tier}</span>
             </div>
 
@@ -263,14 +273,11 @@ export const HUD: React.FC = () => {
 
             <div className="flex items-center gap-1 opacity-85">
               <span className="text-[9px] font-bold text-[#8A7B9E]">下发</span>
-              <div
-                className="flex h-6 w-6 items-center justify-center rounded-full border border-white text-xs shadow-inner"
-                style={{
-                  background: `radial-gradient(circle at 35% 30%, #FFFFFF, ${nextStyle.baseHex} 45%, ${nextStyle.accentHex})`,
-                }}
-              >
-                <span>{nextStyle.symbol}</span>
-              </div>
+              <img
+                src={nextStyle.iconUrl}
+                alt={nextStyle.name}
+                className="h-6 w-6 rounded-full border border-white object-cover shadow-inner"
+              />
               <span className="text-[9px] font-bold text-[#7C6599]">Lv.{nextChip.tier}</span>
             </div>
           </div>
@@ -280,6 +287,7 @@ export const HUD: React.FC = () => {
             {showShowcaseBtn && (
               <button
                 type="button"
+                data-ftue-target="showcaseBtn"
                 onClick={() => {
                   soundSynth.playUiTap();
                   setActiveModal('showcase');
@@ -391,6 +399,7 @@ export const HUD: React.FC = () => {
               {showBuildBtn ? (
                 <button
                   type="button"
+                  data-ftue-target="buildBtn"
                   onClick={() => {
                     soundSynth.playUiTap();
                     setActiveModal('builder');
@@ -414,6 +423,7 @@ export const HUD: React.FC = () => {
               {showMultiplierBtn && (
                 <button
                   type="button"
+                  data-ftue-target="multiplierBtn"
                   onClick={() => {
                     soundSynth.playUiTap();
                     cycleMultiplier();
@@ -436,6 +446,7 @@ export const HUD: React.FC = () => {
               {showUnboxTray && (
                 <button
                   type="button"
+                  data-ftue-target="unboxTray"
                   onClick={() => {
                     soundSynth.playUiTap();
                     if (pendingBoxes.length > 0) {

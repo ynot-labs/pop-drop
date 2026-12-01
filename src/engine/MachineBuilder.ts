@@ -27,43 +27,43 @@ export interface MachineVisualRefs {
   topSignSpinner: THREE.Object3D | null;
 }
 
-function createGraffitiDecalMesh(mark: GraffitiMark): THREE.Group {
+const builderTexLoader = new THREE.TextureLoader();
+let graffitiStickerTex: THREE.Texture | null = null;
+let popDropLogoTex: THREE.Texture | null = null;
+
+function getGraffitiStickerTex(): THREE.Texture {
+  if (!graffitiStickerTex) {
+    graffitiStickerTex = builderTexLoader.load('./assets/graffiti_stickers.jpg');
+    graffitiStickerTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  return graffitiStickerTex;
+}
+
+function getPopDropLogoTex(): THREE.Texture {
+  if (!popDropLogoTex) {
+    popDropLogoTex = builderTexLoader.load('./assets/logo_popdrop.jpg');
+    popDropLogoTex.colorSpace = THREE.SRGBColorSpace;
+    popDropLogoTex.anisotropy = 4;
+  }
+  return popDropLogoTex;
+}
+
+function createGraffitiDecalMesh(_mark: GraffitiMark): THREE.Group {
   const g = new THREE.Group();
 
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, 256, 128);
+  const backing = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.52, 1.02),
+    new THREE.MeshBasicMaterial({ color: '#FFFFFF', side: THREE.DoubleSide }),
+  );
+  backing.position.z = -0.01;
+  g.add(backing);
 
-  // Cute paint splat blob
-  ctx.fillStyle = mark.color;
-  ctx.beginPath();
-  ctx.ellipse(128, 64, 112, 48, -0.06, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(38, 34, 20, 0, Math.PI * 2);
-  ctx.arc(218, 92, 18, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Sticker tape border
-  ctx.strokeStyle = '#FFFFFF';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(26, 26, 204, 76);
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillStyle = '#FFFFFF';
-  ctx.font = 'bold 34px "PingFang SC", sans-serif';
-  ctx.fillText(mark.sticker, 128, 66);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
   const plane = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.75, 0.88),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }),
+    new THREE.PlaneGeometry(1.42, 0.92),
+    new THREE.MeshBasicMaterial({ map: getGraffitiStickerTex(), side: THREE.DoubleSide }),
   );
   g.add(plane);
+  g.rotation.z = -0.08;
   return g;
 }
 
@@ -480,14 +480,15 @@ export class MachineBuilder {
     const tLv = parts.topSign;
     let topSignSpinner: THREE.Object3D | null = null;
 
-    const signTex = createSignCanvasTex(cfg.name, pal.ledColor, tLv);
+    const signTex =
+      machineId === 'M01' ? getPopDropLogoTex() : createSignCanvasTex(cfg.name, pal.ledColor, tLv);
     const signBox = new THREE.Mesh(
-      new THREE.BoxGeometry(TABLE_WIDTH + 0.4, tLv >= 1 ? 0.88 : 0.48, 0.38),
+      new THREE.BoxGeometry(TABLE_WIDTH + 0.4, tLv >= 1 ? 1.05 : 0.72, 0.38),
       new THREE.MeshStandardMaterial({
         map: signTex,
         emissive: tLv >= 2 ? pal.ledColor : '#000000',
-        emissiveIntensity: tLv >= 2 ? 0.25 : 0,
-        roughness: 0.22,
+        emissiveIntensity: tLv >= 2 ? 0.18 : 0,
+        roughness: 0.2,
       }),
     );
     signBox.position.set(0, 4.55, -TABLE_DEPTH / 2 - 0.15);

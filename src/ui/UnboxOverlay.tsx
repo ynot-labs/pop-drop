@@ -338,8 +338,13 @@ export const UnboxOverlay: React.FC = () => {
               <button
                 type="button"
                 onClick={triggerShake}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-white/15 py-3 text-sm font-extrabold text-white transition hover:bg-white/25 active:scale-95"
+                className={`relative flex items-center justify-center gap-2 rounded-2xl bg-white/15 py-3 text-sm font-extrabold text-white transition hover:bg-white/25 active:scale-95 ${
+                  shakeCount === 0 ? 'ring-2 ring-amber-300' : ''
+                }`}
               >
+                {shakeCount === 0 && (
+                  <span className="absolute -top-6 animate-bounce text-xl">👇</span>
+                )}
                 <Hand className="h-4 w-4 text-amber-300" />
                 摇一摇 ({shakeCount})
               </button>
@@ -349,8 +354,13 @@ export const UnboxOverlay: React.FC = () => {
                   soundSynth.playUiTap();
                   setPhase('tear');
                 }}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF5D8F] to-[#FF9F68] py-3 text-sm font-black text-white shadow-pop transition active:scale-95"
+                className={`relative flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF5D8F] to-[#FF9F68] py-3 text-sm font-black text-white shadow-pop transition active:scale-95 ${
+                  shakeCount > 0 ? 'ring-2 ring-white' : ''
+                }`}
               >
+                {shakeCount > 0 && (
+                  <span className="absolute -top-6 animate-bounce text-xl">👇</span>
+                )}
                 <Scissors className="h-4 w-4" />
                 去撕袋开盒
               </button>
